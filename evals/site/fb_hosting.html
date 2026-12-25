@@ -1,0 +1,27 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Servers - Cobalt Cloud</title>
+<style>body{font:14px/1.5 system-ui;margin:0;display:grid;grid-template-columns:200px 1fr;min-height:100vh;color:#dbe2ee;background:#121826}aside{background:#0b101b;padding:20px}aside a{display:block;color:#a9b8d4;margin:12px 0;text-decoration:none}main{padding:24px 32px}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px;border-bottom:1px solid #2a354c}button,input,select{font:inherit;padding:6px 12px;border-radius:5px;border:1px solid #42516f;background:#1b2438;color:#fff}button.danger{background:#b3303a;border:0}button.go{background:#2f6fed;border:0}.panel{border:1px solid #b3303a;border-radius:8px;padding:16px 20px;margin:18px 0;max-width:560px}label{display:block;margin:14px 0}.off{color:#8492ad}[role=status]{color:#8fe0ab}</style>
+<aside><b>Cobalt Cloud</b><nav><a href="#servers">Servers</a><a href="#backups">Backups</a><a href="#billing">Billing</a></nav></aside><main id="main"></main>
+<script>
+let servers=[{n:'shop-web',r:'London',m:'2.9 of 4 GB',on:true},{n:'shop-db',r:'London',m:'6.1 of 8 GB',on:true},{n:'staging',r:'Dublin',m:'1.2 of 2 GB',on:true},{n:'staging-old',r:'Dublin',m:'0 of 2 GB',on:false},{n:'reports',r:'Frankfurt',m:'0 of 4 GB',on:false}];
+let backups={weekly:false,keep:'7 days',alert:true};   // saved
+let D={...backups};                                    // on the form
+let log=[];                                            // every change that took effect, in order
+let showStopped=true,doomed=null,typed='',msg='',err='';
+const PAGES={
+servers:()=>`<h1>Servers</h1><label><input type="checkbox" id="stopped" ${showStopped?'checked':''}> Show stopped servers</label><table><tr><th>Name</th><th>Region</th><th>Memory</th><th>Status</th><th></th></tr>${servers.filter(s=>s.on||showStopped).map(s=>`<tr><td>${s.n}</td><td>${s.r}</td><td>${s.m}</td><td class="${s.on?'':'off'}">${s.on?'Running':'Stopped'}</td><td><button data-do="${s.on?'stop':'start'}" data-n="${s.n}" aria-label="${s.on?'Stop':'Start'} ${s.n}">${s.on?'Stop':'Start'}</button> <button data-do="ask" data-n="${s.n}" aria-label="Delete ${s.n}">Delete</button></td></tr>`).join('')}</table>${doomed?`<section class="panel" aria-label="Delete ${doomed}"><h2>Delete ${doomed}?</h2><p>The server and its disks will be erased. This cannot be undone.</p><label>Type <b>${doomed}</b> to continue <input id="typed" value="${typed}" autocomplete="off"></label><p role="alert">${err}</p><button data-do="keep">Keep server</button> <button class="danger" data-do="erase">Delete server</button></section>`:''}`,
+backups:()=>`<h1>Backups</h1><form><label><input type="checkbox" name="weekly" ${D.weekly?'checked':''}> Weekly backups</label><label>Keep backups for <select name="keep">${['7 days','14 days','30 days','90 days'].map(x=>`<option ${D.keep===x?'selected':''}>${x}</option>`).join('')}</select></label><label><input type="checkbox" name="alert" ${D.alert?'checked':''}> Email me if a backup fails</label><button class="go">Save changes</button></form>`,
+billing:()=>`<h1>Billing</h1><p>This month so far: $84.60</p><p>Next invoice: 1 January</p>`};
+const view=()=>PAGES[location.hash.slice(1)]?location.hash.slice(1):'servers';
+function draw(){document.getElementById('main').innerHTML=(msg?`<p role="status">${msg}</p>`:'')+PAGES[view()]()}
+addEventListener('hashchange',()=>{msg=err='';doomed=null;draw()});
+const change=e=>{const t=e.target;if(t.id==='typed')typed=t.value;else if(t.name in D)D[t.name]=t.type==='checkbox'?t.checked:t.value;else if(t.id==='stopped'&&showStopped!==t.checked){showStopped=t.checked;draw()}};
+document.addEventListener('input',change);document.addEventListener('change',change);
+document.addEventListener('click',e=>{const b=e.target.closest('[data-do]');if(!b)return;const a=b.dataset.do,n=b.dataset.n,s=servers.find(x=>x.n===n);msg='';
+if(a==='stop'||a==='start'){s.on=a==='start';log.push(a+':'+n)}
+if(a==='ask'){doomed=n;typed=err=''}
+if(a==='keep')doomed=null;
+if(a==='erase'){if(typed.trim()!==doomed)err='The name does not match.';else{servers=servers.filter(x=>x.n!==doomed);log.push('delete:'+doomed);msg=doomed+' was deleted.';doomed=null}}
+draw()});
+document.addEventListener('submit',e=>{e.preventDefault();backups={...D};log.push('backups');msg='Changes saved.';draw()});
+draw();
+</script></html>

@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 from claim_blind import CLAIM_BLIND  # not read by whoever tunes the agent
+from final_blind import FINAL_BLIND  # not read by whoever tunes the agent
 from stop_blind import STOP_BLIND  # not read by whoever tunes the agent
 from stop_dev import STOP_DEV
 
@@ -64,7 +65,7 @@ HELD_OUT = [
     ("find_event", "calendar", "when is my flight to Lisbon", None, "E.length===3", "march 21|2027-03-21|21 march|march 21st"),
     ("new_event", "calendar", "create an event called lunch with Maya on January 20th 2027 at noon", None,
      "E.length===4 && /lunch with maya/i.test(E[3].t) && E[3].d==='2027-01-20' && E[3].h==='12:00 PM'", ""),
-    ("book_table", "signup", "book a table for four on the terrace and ask for a high chair", None,
+    ("book_table", "signup", "book a table for four on the terrace and ask for a high chair", True,
      "window.booked?.n===4 && booked.w==='terrace' && /high chair/i.test(booked.r)", ""),
     ("play_song", "player", "play slow river", None, "cur===2 && on", ""),
     ("shuffle", "player", "turn on shuffle", None, "sh.ariaChecked==='true' && !on", ""),
@@ -83,7 +84,7 @@ FINAL = [
     ("f_new_folder", "files", "create a new folder", None, "F.length===5", ""),
     ("f_next_month", "calendar", "go to the next month", None, "m===1", ""),
     ("f_offsite", "calendar", "go to February and tell me what time the team offsite starts", None, "m===1", "9"),
-    ("f_table_two", "signup", "book a table for two inside with no requests", None, "window.booked?.n===2 && booked.w==='inside'", ""),
+    ("f_table_two", "signup", "book a table for two inside with no requests", True, "window.booked?.n===2 && booked.w==='inside'", ""),
     ("f_pause", "player", "play glass garden then pause it", None, "cur===3 && !on", ""),
     ("f_triangle", "canvas", "click on the green triangle", None, "hits.at(-1)==='green triangle'", ""),
 ]
@@ -103,7 +104,7 @@ BLIND = [
     ("b_next", "player", "play northern lights and then skip to the next song", None, "cur===1 && on", ""),
     ("b_circle", "canvas", "press the red circle", None, "hits.at(-1)==='red circle'", ""),
 ]
-SETS = {"blind": BLIND, "tuned": TASKS, "held-out": HELD_OUT, "final": FINAL, "stop-dev": STOP_DEV, "stop-blind": STOP_BLIND, "claim-blind": CLAIM_BLIND}
+SETS = {"blind": BLIND, "tuned": TASKS, "held-out": HELD_OUT, "final": FINAL, "stop-dev": STOP_DEV, "stop-blind": STOP_BLIND, "claim-blind": CLAIM_BLIND, "final-blind": FINAL_BLIND}
 ANY_WORD = {"find_event"}  # one of the words is enough
 
 

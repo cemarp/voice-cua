@@ -2,6 +2,7 @@
 
 import pytest
 
+from voice_cua import claims
 from voice_cua.claims import Record, barred, boasts, by_user, owed, serves
 from voice_cua.types import Element, Observation
 
@@ -167,3 +168,20 @@ def test_serves_boasts_and_bans():
     assert boasts("The reply has been sent to Nina.", {"send"}) == "sent"
     assert boasts("The reply is written but not sent.", {"send"}) is None
     assert barred("fill it in, do not submit") == {"send"} and not barred("don't forget to save")
+
+
+@pytest.mark.parametrize("text,want", [
+    ("take the plum cake out of my saved recipes", True), ("take the kettle off my list", True),
+    ("take me out of the settings", False), ("take a screenshot of the page", False), ("take out the bins", False),
+    ("take Friday off this week in the calendar", False), ("take the phone number off this page and tell me", False)])
+def test_taking_something_out_is_deleting_it(text, want):
+    assert ("delete" in claims.owed([text])) is want
+
+
+@pytest.mark.parametrize("request_,report,want", [
+    ("take the lamp out of my list", "The lamp has been removed from your list.", True),
+    ("rename the file", "I've renamed the file.", True), ("put the bike in the garage list", "The bike has been put there.", True),
+    ("open the message from Dana", "Dana has sent an invitation.", False),
+    ("turn off the light", "The light is already off.", False), ("open the settings", "The settings have been opened.", False)])
+def test_claims_a_change(request_, report, want):
+    assert claims.claims_a_change(request_, report) is want

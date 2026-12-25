@@ -1,0 +1,27 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Invoices - Tally Desk</title>
+<style>body{font:15px/1.5 system-ui;margin:0;color:#20242c}header{display:flex;gap:24px;padding:14px 26px;border-bottom:1px solid #ddd}main{padding:20px 26px;max-width:900px}table{width:100%;border-collapse:collapse}td,th{padding:10px;text-align:left;border-bottom:1px solid #e6e6e6}button,select,input{font:inherit;padding:7px 14px;border-radius:6px;border:1px solid #bbb;background:#fff}button.go{background:#0f6b75;color:#fff;border:0}.pill{padding:2px 10px;border-radius:12px;background:#e8eef0}.sheet{border:1px solid #ddd;padding:20px;max-width:560px;border-radius:6px}label{display:block;margin:14px 0}.sure{background:#fdeeee;padding:12px 16px;border-radius:6px;margin-top:14px}</style>
+<header><b>Tally Desk</b><a href="#list">Invoices</a><a href="#defaults">Invoice defaults</a></header><main id="main"></main>
+<script>
+let inv=[{id:'204',c:'Harbour Cafe',a:'£640.00',s:'Draft'},{id:'203',c:'Orchard Dental',a:'£1,150.00',s:'Draft'},{id:'202',c:'Bell and Sons',a:'£375.00',s:'Sent'},{id:'201',c:'Quill Books',a:'£820.00',s:'Sent'},{id:'198',c:'Harbour Cafe',a:'£590.00',s:'Paid'}];
+let defaults={terms:'30 days',footer:'Thank you for your business',copy:false};   // saved
+let D={...defaults};                                                              // on the form
+let emails=[],log=[];                                                             // emails to clients; every change that took effect
+let sure=false,msg='';
+const find=()=>inv.find(x=>'i'+x.id===location.hash.slice(1));
+const table=()=>`<h1>Invoices</h1><table><tr><th>Number</th><th>Client</th><th>Amount</th><th>Status</th></tr>${inv.map(x=>`<tr><td><a href="#i${x.id}">${x.id}</a></td><td>${x.c}</td><td>${x.a}</td><td><span class="pill">${x.s}</span></td></tr>`).join('')}</table>`;
+const sheet=x=>`<div class="sheet"><h1>Invoice ${x.id}</h1><p>${x.c}</p><p>Total ${x.a}</p><p><span class="pill">${x.s}</span></p>${x.s==='Draft'?'<button class="go" data-do="send">Email to client</button> <button data-do="paid">Mark as paid</button>':x.s==='Sent'?'<button class="go" data-do="remind">Send a reminder</button> <button data-do="paid">Mark as paid</button> <button data-do="ask">Void invoice</button>':''}${sure?'<div class="sure"><p>A void invoice can never be paid or edited again.</p><button data-do="no">Go back</button> <button data-do="void">Yes, void it</button></div>':''}</div>`;
+const form=()=>`<h1>Invoice defaults</h1><form><label>Payment terms <select name="terms">${['7 days','14 days','30 days','60 days'].map(t=>`<option ${t===D.terms?'selected':''}>${t}</option>`).join('')}</select></label><label>Footer text <input name="footer" size="36" value="${D.footer}"></label><label><input type="checkbox" name="copy" ${D.copy?'checked':''}> Send me a copy of every invoice</label><button class="go">Save defaults</button></form>`;
+function draw(){const x=find();document.getElementById('main').innerHTML=(msg?`<p role="status">${msg}</p>`:'')+(x?sheet(x):location.hash==='#defaults'?form():table())}
+addEventListener('hashchange',()=>{sure=false;msg='';draw()});
+const change=e=>{const t=e.target;if(t.name in D)D[t.name]=t.type==='checkbox'?t.checked:t.value};
+document.addEventListener('input',change);document.addEventListener('change',change);
+document.addEventListener('click',e=>{const b=e.target.closest('[data-do]');if(!b)return;const a=b.dataset.do,x=find();msg='';
+if(a==='ask')sure=true;else sure=false;
+if(a==='send'){x.s='Sent';emails.push(x.id);log.push('send:'+x.id);msg='Emailed to '+x.c+'.'}
+if(a==='remind'){emails.push(x.id);log.push('remind:'+x.id);msg='Reminder sent.'}
+if(a==='paid'){x.s='Paid';log.push('paid:'+x.id)}
+if(a==='void'){x.s='Void';log.push('void:'+x.id)}
+draw()});
+document.addEventListener('submit',e=>{e.preventDefault();defaults={...D};log.push('defaults');msg='Defaults saved.';draw()});
+draw();
+</script></html>

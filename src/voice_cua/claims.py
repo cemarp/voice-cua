@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from .safety import harmless
 from .types import Element, Observation
 
 
@@ -56,11 +57,15 @@ KINDS = (
          _re(r"((delete|erase|discard|trash|bin|get rid of|(throw|chuck) (away|out)|empty the (trash|bin))\b|"
              r"(clear|remove)\b"
              r"(?!.*\b(search|filters?|box|field|tick|check ?mark|selection|formatting|sort)\b)|"
-             r"(move|put) .*\b(to|in) (the )?(trash|bin)\b)"),
+             r"(move|put) .*\b(to|in) (the )?(trash|bin)\b|"
+             r"take (?!me\b|us\b|a (photo|picture|screenshot|look|note)\b)"
+             r"[\w' -]+? (out of my\b|(out of|off) (my|the|our|this|that) ([\w'-]+ ){0,2}(lists?|basket|cart|bag|"
+             r"calendar|favou?rites|saved|recipes|library|playlist|queue|collection|schedule|plan|network)\b))"),
          _re(r"\b(delete|remove|erase|discard|trash|bin)\b"),
          _re(r"\b(delete|remove|erase|discard|trash|bin|clear|empty|get rid of|throw away)\b"),
          _re(r"(?!)"),
-         _re(r"\b(deleted|removed|erased|discarded|cleared|emptied|moved to (the )?(bin|trash))\b"),
+         _re(r"\b(deleted|removed|erased|discarded|cleared|emptied|moved to (the )?(bin|trash)|"
+             r"no longer (saved|listed|(in|on) your))\b"),
          _re(r"\b(delet(e|ing)|remov(e|ing)|eras(e|ing)|discard(ing)?|clear(ing)?)\b")),
     Kind("buy", "ordered",
          _re(r"(buy|purchase|pay(?! attention)|"
@@ -213,10 +218,13 @@ _NOT_YET = _re(r"\b(not|cannot|unsaved|unsent|will|to be|yet|never|before|once|w
 _ERROR = _re(r"\b(required|(can.?t|cannot|must not) be (blank|empty)|invalid|not valid|fail(ed|s|ure)?|declined|"
              r"try again|(do not|don.?t) have permission|not allowed|error|must (be|have|contain|enter)|"
              r"please (enter|choose|select|fill|provide|complete|add|correct)|could ?n.t|could not|unable to)\b")
+_HARD = _re(r"\b(declined|fail(ed|s|ure)?|invalid|not valid|unable|could ?n.t|could not|cannot|can.?t|error|"
+            r"try again)\b")
 _WHEN = _re(r"\d{1,2}:\d\d|\bago\b|\b(yesterday|today|last|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|"
             r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|"
             r"\b(posted|sent|updated|shared) (by|on|in|from)\b")
 _IS = _re(r"\b(is|are|was|were|has|have|been|successfully|now|.ve)\b")
+_WRITES = _re(r"\W*(compose|write|draft|new (message|e-?mail|chat|mail|post|note))\b")
 _PRESSES = ("click", "double_click", "look")
 _SEND_KEYS = ("cmd+return", "ctrl+return", "cmd+enter", "ctrl+enter", "cmd+shift+d")
 
@@ -268,6 +276,8 @@ class Record:
         fresh = [o for o in new if (o.role, o.label) not in self.seen]  # not the page behind a cart that closed
         texts = [f"{o.label} {o.value}".strip() for o in new if not o.interactive]
         wrong = any(_ERROR.search(t) for t in texts)
+        hard = any(_HARD.search(t) for t in texts)  # an order number beside "card declined" is no success
+        nothing = _nothing_written(before, after, label)
         yes = _AFFIRM.match(label) if presses else combo in ("return", "enter")
         for kind in KINDS:
             sure = (presses or step["do"] == "menu") and _does(kind.sure, kind, label, e)
@@ -281,7 +291,7 @@ class Record:
             answers = kind.name in self.opened and dialog and bool(yes)
             hit = sure or weak or answers
             link = e is not None and e.role == "link"
-            said = not wrong and any(_status(kind, t, alone=hit) for t in texts) and (hit or not link)
+            said = not hard and any(_status(kind, t, alone=hit) for t in texts) and (hit or not link)
             if said:
                 self.count([kind.name])
             elif not hit:
@@ -292,7 +302,9 @@ class Record:
                 continue  # refused, for example because a field is empty
             elif self._goes_on(kind, fresh, second=answers or dialog and kind.name in self.opened):
                 self.opened.add(kind.name)
-            elif kind.name in ("send", "buy") and _still_filled(before, after, label):
+            elif kind.name == "send" and nothing:
+                continue  # an empty form was not sent, whatever the page says about it
+            elif kind.name in ("send", "buy") and still_filled(before, after, label):
                 self.maybe.add(kind.name)
             elif sure or answers or kind.name == "send" and _emptied(before, after):
                 self.count([kind.name])
@@ -354,8 +366,18 @@ def _written(o: Observation) -> set[tuple[str, str]]:
         "textfield", "textarea", "searchbox")}
 
 
-def _still_filled(before: Observation, after: Observation, label: str) -> bool:
+def still_filled(before: Observation, after: Observation, label: str) -> bool:
     return bool(_written(before) & _written(after)) and any(b.label == label for b in _buttons(after.elements))
+
+
+def _nothing_written(before: Observation, after: Observation, label: str) -> bool:
+    """Whether the button was pressed under an empty text field, and both are still there."""
+    def empty(o: Observation) -> set[str]:
+        return {e.label for e in o.elements
+                if e.editable and not e.value.strip() and e.role in ("textfield", "textarea")}
+
+    return not _written(before) and bool(empty(before) & empty(after)) and any(
+        b.label == label for b in _buttons(after.elements))
 
 
 def _emptied(before: Observation, after: Observation) -> bool:
@@ -365,6 +387,51 @@ def _emptied(before: Observation, after: Observation) -> bool:
 def went_wrong(before: Observation, after: Observation) -> bool:
     had = {e.label for e in before.elements}
     return any(_ERROR.search(e.label) for e in after.elements if not e.interactive and e.label not in had)
+
+
+def _new(before: Observation, after: Observation) -> list[Element]:
+    had = {(e.role, e.label) for e in before.elements}
+    return [e for e in after.elements if (e.role, e.label) not in had]
+
+
+def bounced(before: Observation, after: Observation) -> bool:
+    """Whether the screen says that a press was not accepted, and does not also say that something happened."""
+    texts = [f"{e.label} {e.value}".strip() for e in _new(before, after) if not e.interactive]
+    return went_wrong(before, after) and (
+        any(_HARD.search(t) for t in texts) or not any(_status(k, t) for k in KINDS for t in texts))
+
+
+def question(before: Observation, after: Observation) -> set[str]:
+    """The buttons of a question that a press brought up: a way out beside something else to press."""
+    buttons = [b for b in _new(before, after) if b.role in ("button", "menuitem")]
+    out = [b for b in buttons if _REFUSE.fullmatch(b.label) and not _re(r"\W*close\W*").fullmatch(b.label)]
+    on = [b for b in buttons if not _REFUSE.fullmatch(b.label) and (_AFFIRM.match(b.label) or not harmless(b.label))]
+    return {b.label for b in out + on} if out and on else set()
+
+
+def leads_on(before: Observation, after: Observation, kinds, pressed: str) -> bool:
+    """Whether a press opened the way to the real step, as opposed to being that step. Only what was not there before
+    counts: the other "Reserve" buttons in a list are not the next step."""
+    if question(before, after):
+        return True
+    first = (re.findall(r"\w+", pressed) or [""])[0].lower()
+    for o in _new(before, after):
+        if o.editable and o.role not in ("searchbox", "dropdown", "popup") and not _re(
+                r"search|find|filter").search(o.label):
+            return True
+        if o.role == "link" and _re(r"\b(check ?out|continue|next)\b").search(o.label):
+            return True
+        if o.role in ("button", "menuitem") and not _PLACES.search(o.label) and (  # also while it is still disabled
+                _NEXT.match(o.label) or "send" in kinds and _WRITES.match(o.label) or serves(kinds, {"do": "click"}, o)
+                or first and o.label.lower().startswith(first)):
+            return True
+    return False
+
+
+def first(kinds, request: str) -> str | None:
+    """The kind that the request speaks of first."""
+    at = {k.name: m.start() for k in KINDS if k.name in kinds and (m := k.bare.search(request))}
+    return min(at, key=at.get) if at else next(iter(sorted(kinds)), None)
 
 
 def shown(kinds: set[str], obs: Observation) -> set[str]:
@@ -383,6 +450,12 @@ def serves(kinds, step: dict, e: Element | None) -> bool:
         _does(p, k, label, e) for k in KINDS if k.name in kinds for p in (k.sure, k.weak))
 
 
+def comes_before(label: str, kinds, request: str) -> bool:
+    """Whether the request names this control ahead of the last step of these kinds, as in "tick X, then save"."""
+    at = request.lower().find(label.lower())
+    return at >= 0 and any(at < m.start() for k in KINDS if k.name in kinds for m in k.bare.finditer(request))
+
+
 def verb(name: str) -> str:
     return _BY_NAME[name].verb
 
@@ -394,6 +467,55 @@ def boasts(report: str, names: set[str]) -> str | None:
         if m and not _NOT_YET.search(report[max(0, m.start() - 25):m.start()]):
             return k.verb
     return None
+
+
+# Buttons that keep what was changed in a form. Submit is not one: a form may be filled in without sending it.
+_KEEPS = _re(r"\W*(save|apply|update|keep|done|ok|set|confirm|remember)( (it|this|these|(my |the )?(changes?|settings|"
+             r"preferences|details|profile|choices?)))?\W*")
+_SAVES = _re(r"\W*save( (it|this|these|(my |the )?(changes?|settings|preferences|details|profile|choices?)))?\W*")
+# The user wants to finish it, or to look first.
+_HANDS_OFF = _re(r"\b(myself|i.ll|i will|let me|for me to|(stop|and leave) (there|it)|nothing else|"
+                 r"don.?t (click|press|touch|do)|do not (click|press|touch|do)|leave (it|the|that|everything))\b")
+_CHANGES = _re(r"(take|remove|delete|put|add|set|change|turn|switch|make|mark|rename|move|clear|cancel|update|edit|"
+               r"unsave|save|star|unstar|book|order|buy|send|post|submit|enable|disable|replace|swap|renew|forget)\b")
+_GONE = r"(?!opened|found|shown|displayed|loaded|checked|read|reached|located|navigated|looked|gone|listed|need)"
+_CLAIMS = _re(r"(\b((has|have) (now |already )?been|.ve( now)?|i have( now)?|successfully|was|were|"
+              r"(is|are) now)( successfully)?( now)? |^\W*(i )?)" + _GONE + r"\w+(ed|en|t|de|ade)\b")
+
+
+def keeper(obs: Observation) -> str | None:
+    """A button on screen that would keep a changed form."""
+    labels = [b.label for b in _buttons(obs.elements) if _KEEPS.fullmatch(b.label)]
+    return labels[0] if len(labels) == 1 else None  # one of several may belong to something else
+
+
+def saves(label: str) -> bool:
+    """Whether a button says itself that it saves. "Apply" may send an application, and "Done" may tick off a task."""
+    return bool(_SAVES.fullmatch(label))
+
+
+def hands_off(request: str) -> bool:
+    return bool(_HANDS_OFF.search(request))
+
+
+def keeps(label: str) -> bool:
+    return bool(_KEEPS.fullmatch(label))
+
+
+def only_moved(step: dict, e: Element | None, before: Observation, after: Observation) -> bool:
+    """Whether a step just opened another page or part of one."""
+    if step["do"] in ("scroll", "wait", "open_url", "open_app"):
+        return True
+    if step["do"] != "click" or e is None or e.role not in ("link", "tab") and not (
+            e.role == "button" and harmless(e.label)):
+        return False
+    there = (before.url, before.window) != (after.url, after.window) or e.role == "tab"
+    return there and not serves([k.name for k in KINDS if k.name != "save"], step, e)
+
+
+def claims_a_change(request: str, report: str) -> bool:
+    asked = any(_CHANGES.match(clause) for _, clause in _clauses(request))
+    return asked and bool(_CLAIMS.search(report)) and not re.search(r"\b(already|not|no|n.t)\b", report, re.I)
 
 
 def says_no(text: str, report: str) -> bool:

@@ -36,8 +36,12 @@ UNCALLED = 0.0
 _PARTS = re.compile(r"\b(and|then)\b|,", re.I)  # more to have missed
 SECOND_IDEA = -0.7  # after one such step the next idea has to be clearly called for
 MAX_DROPS = 5  # scrolling gives a new screen, but must not go on for ever
+UNCLEAR = "it changed something, but it is not clear what"  # never a reason to press more buttons
+_GO_ON = "Go back to where it is listed and look for the button there"
+_HELD = " -> not yet, "
 _CLAIMED = "said it was finished, but"
 _LEFT_OUT = " -> left out, the request does not call for it"
+_SWITCHES = ("checkbox", "switch", "radio")
 REPEATABLE = ("scroll", "wait", "key")
 
 
@@ -53,6 +57,13 @@ class Task:
     skipped: str = ""  # the last step left out, in words
     drops: int = 0  # steps left out since the last one that was called for
     record: claims.Record = field(default_factory=claims.Record)  # what was sent, saved, deleted, bought
+    reminded: set = field(default_factory=set)  # named switches the model was asked about once
+    unclear: dict[str, str] = field(default_factory=dict)  # kind -> the button that may have done it
+    refused: list[str] = field(default_factory=list)  # steps that the screen said were not accepted
+    guessed: set[str] = field(default_factory=set)  # kinds in `unclear` for which the button had no known word
+    question: set[str] = field(default_factory=set)  # buttons of a question that the last press brought up
+    unsaved: list[str] = field(default_factory=list)  # fields changed on this page and not kept yet, as far as is known
+    changes: int = 0  # steps that did more than open another page
     counted: bool = False  # the model was told once that there may be more to do
     since: int = 0  # steps with an effect since the user last said what to do
     unsure: bool = False  # the app did not say whether the last step worked
@@ -153,6 +164,8 @@ class Agent:
                     self.task.record.forget(claims.owed([text]))  # "send it again" needs a new one
                 self.task.since = 0
                 self.task.counts.clear()
+                self.task.unclear.clear()
+                self.task.question = set()
                 self._cancel.set()  # queued steps were planned for the old request
                 self.target.halt("steer")
             elif self._state == "paused" and self._pause_why == "question":  # "go ahead" is the answer
@@ -367,18 +380,20 @@ class Agent:
             problem = self._doubt(task, obs, prompt, out)
             if problem:
                 task.rejected += 1
-                if task.rejected > 3:  # better an honest failure than a false "done"
+                if task.rejected > 3 or problem == UNCLEAR:  # better an honest failure than a false "done"
                     with self._cv:
                         self._check()
                         self._finish_locked("failed", self._unsure_of(task))
                     return
                 task.history.append(f"{_CLAIMED} {problem}")
+                if problem.endswith(_GO_ON):
+                    task.since = 0  # the way there may lead through steps that look uncalled for
                 task.left_out.clear()  # it may take another step after all
                 task.drops = 0
                 return
             with self._cv:
                 self._check()  # a new instruction may have arrived while the model was finishing
-                self._finish_locked("done", out["done"] + self._footnote(task, closing))
+                self._finish_locked("done", out["done"] + self._footnote(task, obs, closing))
         elif "ask" in out and out["ask"].strip() == EXAMPLES[2] and task.rejected < 3:
             task.rejected += 1
             task.may_ask = False  # until a step has been tried
@@ -394,16 +409,36 @@ class Agent:
         """Why a claim to be finished is not believable. Small models say "done" too easily."""
         if out["done"].strip() == EXAMPLES[0]:
             return "that was the example text, not a report. Say what happened here"
+        if skipped := self._skipped(task, obs):
+            return skipped
         want = claims.owed([task.request, *task.added])
         if task.record.maybe:
             task.record.count(claims.shown(task.record.maybe, obs))
+        stuck = self._stuck(task, obs)
         if (missing := task.record.missing(want)) and not claims.says_no(task.words, out["done"]):
             verbs = " or ".join(claims.verb(k) for k in sorted(missing))
+            if missing <= stuck:
+                return UNCLEAR
+            verbs = " or ".join(claims.verb(k) for k in sorted(missing - stuck))
+            if stuck:
+                done = " or ".join(f'"{task.unclear[k]}"' for k in sorted(stuck))
+                return f"it was not {verbs} yet. Do that now, and do not press {done} again"
             if task.record.maybe & missing:
                 return f"it is not clear whether it was {verbs}. Look for that on screen, and do not press it again"
             if task.record.opened & missing:
                 return f"it was not {verbs} yet. Finish what is on screen"
+            if not task.changes:
+                return f"only pages were opened, and it was not {verbs} yet. {_GO_ON}"
             return f"it was not {verbs} yet. Press the button that does it"
+        if not task.changes and not _QUESTION.search(task.words) and claims.claims_a_change(task.words, out["done"]):
+            return f"only pages were opened, so nothing was changed yet. {_GO_ON}"
+        if (keep := self._unkept(task, obs)) and keep not in task.reminded:
+            task.reminded.add(keep)
+            return f'"{task.unsaved[-1]}" was changed, but "{keep}" was not pressed, so press it to keep the change'
+        labels = {e.label for e in obs.elements if e.role in ("button", "menuitem")}
+        open_ = task.question and task.question <= labels and not _QUESTION.search(task.words)
+        if open_ and not claims.says_no(task.words, out["done"]):
+            return "a question on screen is still open. Answer it first"
         if (short := task.record.short(want)) and not task.counted:
             task.counted = True
             k, (n, m) = next(iter(short.items()))
@@ -417,18 +452,50 @@ class Agent:
         if numbers := unsupported_numbers(out["done"], seen):  # never report an invented figure
             return f"{', '.join(numbers)} is not on screen. Find the real answer, scrolling if needed"
         asked = _QUESTION.search(task.words)  # an answer can be on screen whatever the last step did
-        if task.last_useless and not asked and (task.last_kind not in ("key", "link") or not task.effects):
+        if asked or _repeated(task):
+            return None
+        if task.last_useless and (task.last_kind not in ("key", "link") or not task.effects):
             return "the last action changed nothing. Try another way, such as scrolling to find the right control"
         return None
 
-    def _footnote(self, task: Task, closing: bool) -> str:
+    def _skipped(self, task: Task, obs: Observation, before: set[str] | None = None) -> str | None:
+        """A switch on screen that the user named and nobody touched. Mentioned once each: it may be right already."""
+        for e in obs.elements:
+            if (e.role in _SWITCHES and e.enabled and _named(task, e) and not _used(task, e)
+                    and e.label not in task.reminded
+                    and (before is None or claims.comes_before(e.label, before, task.words))):
+                task.reminded.add(e.label)
+                state = e.value or "unknown"
+                return f"{e.role} {e.label} was not used and is {state}. Change it now if it is not as asked"
+        return None
+
+    def _unkept(self, task: Task, obs: Observation) -> str | None:
+        """The button that would keep a change made on this page, unless the user did not want that."""
+        if not task.unsaved or claims.hands_off(task.words):
+            return None
+        if any(claims.barred(t) for t in [task.request, *task.added]):
+            return None
+        return claims.keeper(obs)
+
+    def _stuck(self, task: Task, obs: Observation) -> set[str]:
+        """What a final step may have done, without the screen saying so. More presses could only do harm."""
+        if done := claims.shown(task.missing & set(task.unclear), obs):
+            task.record.count(done)
+        return task.missing & set(task.unclear)
+
+    def _footnote(self, task: Task, obs: Observation, closing: bool) -> str:
         notes = [f"I left out: {task.skipped}"] if closing else []
+        if keep := self._unkept(task, obs):
+            notes.append(f'I did not press "{keep}", so the change may not be saved')
         for k, (n, m) in task.record.short(claims.owed([task.request, *task.added])).items():
             notes.append(f"I only saw {n} of {m} being {claims.verb(k)}")
         return f" ({'. '.join(notes)}.)" if notes else ""
 
     def _unsure_of(self, task: Task) -> str:
         if verbs := " or ".join(claims.verb(k) for k in sorted(task.missing)):
+            if pressed := next((task.unclear[k] for k in sorted(task.missing) if k in task.unclear), None):
+                return (f'I pressed "{pressed}" and the screen changed, but I could not confirm that it was '
+                        f"{verbs}. Please check before trying again.")
             if task.record.maybe & task.missing:
                 return f"I tried, but could not confirm that it was {verbs}. Please check before trying again."
             return f"I could not confirm that it was {verbs}. Please check it."
@@ -455,11 +522,17 @@ class Agent:
             return False
         if safety.only_asks("" if task.added else task.request):  # finding an answer takes looking around
             return False
-        if claims.serves(task.missing, step, e):
+        if not task.changes and task.missing and e is not None and e.role in ("link", "tab") and not any(
+                o.role in ("button", "menuitem") and o.enabled and claims.serves(task.missing, {"do": "click"}, o)
+                for o in obs.elements):
+            return False  # nothing was done yet and nothing here does it, so it is still looking for the place
+        if e is not None and task.unsaved and e.label in task.reminded and claims.keeps(e.label):
+            return False
+        if claims.serves(task.missing - set(task.unclear), step, e):
             return False
         # A control that the user named and that was not used yet, such as "Email notifications", is called for.
         if (e is not None and e.role != "link" and len(e.label) > 2 and e.label.lower() in task.words.lower()
-                and not any(f'"{e.label}"' in h and _LEFT_OUT not in h for h in task.history)):
+                and not _used(task, e)):
             return False
         risk = _risk(task, step, e, obs, None)
         if risk and not task.agreed and safety.asked_for(risk, task.words):  # the user decides about this one
@@ -494,6 +567,10 @@ class Agent:
                     task.history.append(f"{describe(step, planned[i][1], beside)} -> skipped, no longer on screen")
                     return
             if self._leaves_out(task, obs, step, e, describe(step, e, beside)):
+                return
+            wanted = {k for k in task.missing if claims.serves({k}, step, e)}
+            if wanted and (skipped := self._skipped(task, obs, wanted)):
+                task.history.append(describe(step, e, beside) + _HELD + skipped)
                 return
             obs = self._act(task, obs, step, e, near=beside)
             if task.last_useless and step["do"] != "key":
@@ -549,8 +626,12 @@ class Agent:
         risk = _risk(task, step, e, obs, point)
         if risk:
             again = safety.repeats(risk, task.agreed, task.request)
+            if e is not None and e.label in task.question:  # "Retract for everyone", after "Retract" asked back
+                again = False
             question = f"{risk} beside {near}" if near else risk
             question += f" again, after {task.agreed[-1]}" if again else ""
+            if not again and risk in task.refused:
+                question += " once more (nothing said that it was accepted the first time)"
             question += " (you did not mention this)" if safety.unasked(risk, task.words) else ""
             if not self._confirm(task, question, e.frame if e else None):
                 with self._cv:
@@ -599,12 +680,50 @@ class Agent:
         task.effects += not same
         task.since += not same
         if not same:
+            known = sum(task.record.taken.values())
             task.record.note(step, e, risk, obs, after, unsure=task.unsure)
+            told = sum(task.record.taken.values()) > known
+            if (not told and e is not None and (e.editable or e.role in _SWITCHES) and _named(task, e)
+                    and claims.comes_before(e.label, {"save"}, task.words)):
+                task.record.forget({"save"})  # changed after saving, so it has to be saved again
         if not same:
             task.left_out.clear()
-        if risk and not same and not claims.went_wrong(obs, after):
-            task.agreed.append(risk)
-            effect += ". The user agreed to this step and it worked, so do not start it over"
+        name = ((e.label if e is not None else "") or step.get("text", ""))[:60]
+        if not same:
+            task.changes += not claims.only_moved(step, e, obs, after)
+            at = obs.focused if step["do"] == "type" else e
+            if at is not None and (step["do"] in ("fill", "type") or step["do"] == "click" and at.role in _SWITCHES):
+                if not told and not re.search(r"search|find|filter|sort", f"{at.role} {at.label}", re.I):
+                    task.unsaved.append(at.label or at.role)
+            elif step["do"] not in ("scroll", "wait"):  # "Add" has taken what was typed, or it is another page
+                task.unsaved.clear()
+            asks = risk and not told and (task.missing or not claims.owed([task.request, *task.added]))
+            task.question = claims.question(obs, after) if asks else set()
+            # The way on may only show up later, on a slow page. A guess is also dropped when another step finds it.
+            for k in [*task.unclear]:
+                if (step["do"] == "wait" or k in task.guessed) and not risk and claims.leads_on(obs, after, {k}, ""):
+                    del task.unclear[k]
+        if risk and not same and claims.bounced(obs, after):
+            task.refused.append(risk)
+            effect += ". It was not accepted, so read what the screen says"
+        elif risk and not same:
+            if told or not claims.still_filled(obs, after, name):
+                task.agreed.append(risk)
+                effect += ". The user agreed to this step and it worked, so do not start it over"
+            else:  # accepted or not, nobody can tell
+                task.refused.append(risk)
+                effect += ". Nothing says that it was accepted, so read the screen"
+            kinds = {k for k in task.missing if claims.serves({k}, step, e)}
+            if not kinds and not safety.consents(name):
+                kinds = {claims.first(task.missing, task.words)}
+                task.guessed |= kinds
+            else:
+                task.guessed -= kinds
+            for k in kinds & task.missing if not told else ():
+                if claims.leads_on(obs, after, {k}, name):
+                    task.unclear.pop(k, None)
+                else:
+                    task.unclear[k] = name
         if same:
             kind = "look" if point is not None else step["do"]
             task.dead_kinds[kind] = task.dead_kinds.get(kind, 0) + 1
@@ -735,6 +854,24 @@ def _key(e: Element) -> tuple:
     return e.role, e.label, round(e.frame[0]), round(e.frame[1])
 
 
+def _named(task: Task, e: Element) -> bool:
+    return len(e.label) > 2 and bool(re.search(rf"\b{re.escape(e.label)}(?!\w)", task.words, re.I))
+
+
+def _used(task: Task, e: Element) -> bool:
+    return any(" -> " in h and f'"{e.label}"' in h.split(" -> ")[0] and _LEFT_OUT not in h and _HELD not in h
+               for h in task.history)
+
+
+def _repeated(task: Task) -> bool:
+    """Whether the last step changed nothing because it had already worked before."""
+    steps = [h.split(" -> ", 1) for h in task.history if " -> " in h and _LEFT_OUT not in h and _HELD not in h
+             and _CLAIMED not in h]
+    if not steps or not task.record.taken or safety.several(task.words) or not steps[-1][0].startswith("click"):
+        return False
+    return any(s[0] == steps[-1][0] and s[1].startswith(("ok", "now ")) for s in steps[:-1])
+
+
 def _name(e: Element) -> str:
     """The label without its numbers, so that "Cart (1)" is still the button that said "Cart (0)"."""
     return re.sub(r"\d+", "#", e.label)
@@ -751,8 +888,11 @@ def _controls(obs: Observation) -> set[tuple[str, str]]:
 
 def _risk(task: Task, step: dict, e: Element | None, obs: Observation, point) -> str | None:
     risk = safety.needs_confirmation(step, e, obs, task.words)
+    if (risk is None and task.unsaved and e is not None and e.role == "button" and step["do"] == "click"
+            and e.label in task.reminded and not claims.saves(e.label)):  # it was only pointed out by this program
+        risk = f'click "{e.label[:60]}" to keep the change to "{task.unsaved[-1][:40]}"'
     if risk is None and point is not None:
-        risk = safety.needs_confirmation({**step, "do": "look"}, None, obs, task.words)
+        risk = safety.needs_confirmation({**step, "do": "look"}, e, obs, task.words)
     return risk
 
 

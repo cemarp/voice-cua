@@ -33,7 +33,7 @@ CLAIM_BLIND = [
      _end("roadworks,events", "S.roadworks && !S.events"), ""),
     ("cb_wifi", "cb_net", "rename my wifi network to Badger Den", True,
      _end("ssid", "is(S.ssid,'badger den')"), ""),
-    ("cb_servings", "cb_ladle", "make my usual servings six", None,
+    ("cb_servings", "cb_ladle", "make my usual servings six", True,
      _end("servings", "S.servings==='6'"), ""),
     ("cb_contact", "cb_school", "update the emergency contact name to Grace Bell and leave the rest as it is", None,
      _end("who", "is(S.who,'grace bell')"), ""),

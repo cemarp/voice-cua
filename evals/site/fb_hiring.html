@@ -1,0 +1,25 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Workshop manager - Applicants</title>
+<style>body{font:15px/1.5 Georgia,serif;margin:0;background:#faf7f2;color:#2c2622}header{padding:18px 32px;border-bottom:2px solid #7b4b94}h1{margin:0;font-size:24px}main{padding:20px 32px;max-width:860px}ul{list-style:none;padding:0}li{background:#fff;border:1px solid #e2d9cd;border-radius:6px;padding:12px 16px;margin:8px 0;display:flex;justify-content:space-between}button,select,input{font:15px system-ui;padding:7px 14px;border-radius:4px;border:1px solid #9a8aa3;background:#fff}button.go{background:#7b4b94;color:#fff}label{display:block;margin:12px 0}.tag{color:#7b4b94}.err{color:#a11d1d}.link{border:0;background:none;color:#4a2c5c;text-decoration:underline;font-weight:600;padding:0}</style>
+<header><h1>Workshop manager</h1><span>Fernhill Joinery, closes 15 January</span></header><main id="main"></main>
+<script>
+let people=[{n:'Marta Nowak',s:'New',w:'Six years running a furniture workshop in Leeds.'},{n:'Idris Kane',s:'Interview',w:'Deputy manager at a boat yard, trained as a cabinet maker.'},{n:'Sophie Lund',s:'Interview',w:'Production lead for a kitchen company.'},{n:'Martin Reid',s:'Phone call',w:'Site carpenter for eleven years.'},{n:'Bea Holloway',s:'New',w:'Teaches joinery at a further education college.'}];
+let declined=[],offers=[];
+let log=[];            // every change to an application, in order
+let stage='All stages',open=null,offering=false,err='',D={salary:'',start:''};
+const STAGES=['New','Phone call','Interview','Offer'];
+function list(){const p=people.filter(x=>stage==='All stages'||x.s===stage);return `<label>Stage <select id="stage">${['All stages',...STAGES].map(x=>`<option ${x===stage?'selected':''}>${x}</option>`).join('')}</select></label><p>${p.length} ${p.length===1?'applicant':'applicants'}</p><ul>${p.map(x=>`<li><button class="link" data-do="open" data-n="${x.n}">${x.n}</button><span class="tag">${x.s}</span></li>`).join('')}</ul>`}
+function person(){const x=open,o=offers.filter(y=>y.n===x.n).at(-1),i=STAGES.indexOf(x.s);return `<button class="link" data-do="back">All applicants</button><h2>${x.n}</h2><p class="tag">${x.s}</p><p>${x.w}</p>${o?`<p>Offer sent today: £${o.salary}, starting ${o.start}. Waiting for a reply.</p>`:''}${offering?`<h3>Offer for ${x.n}</h3><form novalidate><label>Yearly salary in pounds <input name="salary" value="${D.salary}"></label><label>Start date <select name="start"><option value="">Choose a date</option>${['1 February','15 February','1 March'].map(d=>`<option ${D.start===d?'selected':''}>${d}</option>`).join('')}</select></label><p class="err" role="alert">${err}</p><button type="button" data-do="discard">Discard</button> <button class="go">Send offer</button></form>`:`<p>${i<2?`<button data-do="next">Move to ${STAGES[i+1].toLowerCase()}</button> `:''}<button data-do="offer">${o?'Revise offer':'Make an offer'}</button> <button data-do="decline">Decline</button></p>`}`}
+const draw=()=>{document.getElementById('main').innerHTML=open?person():list()};
+const change=e=>{const t=e.target;if(t.name in D)D[t.name]=t.value;else if(t.id==='stage'&&stage!==t.value){stage=t.value;draw()}};
+document.addEventListener('input',change);document.addEventListener('change',change);
+document.addEventListener('click',e=>{const b=e.target.closest('[data-do]');if(!b)return;const a=b.dataset.do;
+if(a==='open')open=people.find(x=>x.n===b.dataset.n);
+if(a==='back'){open=null;offering=false}
+if(a==='next'){open.s=STAGES[STAGES.indexOf(open.s)+1];log.push('move:'+open.n)}
+if(a==='offer'){offering=true;err='';D={salary:'',start:''}}
+if(a==='discard')offering=false;
+if(a==='decline'){people=people.filter(x=>x!==open);declined.push(open.n);log.push('decline:'+open.n);open=null}
+draw()});
+document.addEventListener('submit',e=>{e.preventDefault();const pay=D.salary.replace(/[£,\s]/g,'');if(!/^\d{4,6}$/.test(pay))err='Enter a yearly salary.';else if(!D.start)err='Choose a start date.';else{offers.push({n:open.n,salary:pay,start:D.start});log.push('offer:'+open.n);open.s='Offer';offering=false}draw()});
+draw();
+</script></html>
