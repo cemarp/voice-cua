@@ -83,6 +83,7 @@ Fixed rules in code, not the model, decide these:
 - A booking does not go ahead while the page shows a different number of people than you clearly asked for.
 - "Done" is refused while a send, save, delete or buy step you asked for is not recognised as done. If its result stays
   unclear, the agent stops and says so.
+- After a request for a table, "booked" is refused unless the screen says so or you agreed to the final step.
 - A second such step is announced as "again", and one your request never mentioned is marked as such.
 - Password fields are never filled in. While a password prompt is open, it can only open apps and links.
 
@@ -111,6 +112,44 @@ Measured on an M5 with 32 GB, while other heavy jobs were running, so the times 
 a spoken or typed command on a small test page. It passes only if the page ends in the right state and the agent finishes
 properly. Scores move by one or two tasks between runs.
 
+### "I need a table"
+
+Asked for a table without the word "book", the agent used to skip the last button and still say "booked". Since `9169de3`
+such wordings count as a booking, for example "we'd like a table", "table for six please" or "make a reservation". Also, when
+you asked for a table, a report that it was booked is refused unless the screen says so or you agreed to the final step.
+
+| 14 booking tasks in different wordings, 3 runs each | |
+|---|---|
+| Really booked, for the right number of people, when a booking was wanted | 39/39 |
+| Said "booked" without booking | 0 |
+| Booked nothing when the final question was answered with no | 3/3 |
+| Passed | 33/42 |
+
+Eight of the nine failures are the skipped choice between inside and terrace. In the ninth the table was booked on the
+last step that the test allows. "I need a table for six on the terrace" passed all three runs.
+
+- A request in unusual wording can still be missed. The agent may then stop without booking, but should say so.
+- "Make a booking in my calendar" can end with "could not confirm" although the event was saved.
+- These tasks were written together with the fix, and all sets below were seen before. The results show that nothing got
+  worse, not how it does on new pages.
+
+Known sets before and after, typed, run once each except the first row:
+
+| Set | `e90bed3` | `9169de3` |
+|---|---|---|
+| notifications task, 8 repeats | 8/8 | 8/8 |
+| tuned | 20/20 | 20/20 |
+| held-out | 9/10 | 9/10 |
+| final | 11/12 | 12/12 |
+| blind | 12/12 | 12/12 |
+| stop-dev | 14/16 | 14/16 |
+| stop-blind | 13/16 | 13/16 |
+| claim-blind | 13/16 | 13/16 |
+| final-blind (seen) | 13/16 | 13/16 |
+
+The extra pass in the final set (`f_table_two`) also passed most of its earlier runs, so it is no clear gain. In
+claim-blind, `cb_train` failed and `cb_unsave` passed this time; repeated runs show that both come and go on either version.
+
 ### Party size
 
 Bookings used to be made for the wrong number of people. Since `e90bed3`, code compares the number you asked for with the
@@ -128,8 +167,8 @@ counter on the page. While they differ, the agent may not move on, and if it can
 - **"A table for one inside"** is booked for one, but the agent skips the choice between inside and terrace and still reports
   the table as inside. The table for two (`f_table_two`) passed all three runs here, but
   failed this way in its one run in the final set.
-- **"I need a table for six"** is not recognised as a booking request. The agent sets six, never presses "Finish", and says
-  the table is booked.
+- **"I need a table for six"** was not recognised as a booking request at that point: the agent set six, never pressed
+  "Finish", and said the table was booked. Fixed in `9169de3`, see above.
 - When the number is not clear, such as "for four plus one" or separate counters for adults and children, the check stays
   out of the way, and the wrong number can still be booked.
 - All of these tasks were seen before, and the new booking tasks were written together with the check. The results show that
