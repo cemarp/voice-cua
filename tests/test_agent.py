@@ -1454,3 +1454,145 @@ def test_a_button_that_does_not_count_ends_in_a_question(make):
     a.submit("book a table for four")
     until(lambda: a.state == "paused")
     assert len(t.did) < 14
+
+
+BOOKED = {"left": "nothing", "done": "The table for six is now booked."}
+
+
+def last_page():
+    return pages(start=["Next"], go={"Next": ["say Any requests?", "field Requests", "Finish"],
+                                     "Finish": ["say Your table is reserved."]})
+
+
+@pytest.mark.parametrize("request_", ["I need a table for six", "we'd like a table for six", "table for six please"])
+def test_needing_a_table_is_not_done_before_it_is_booked(make, request_):
+    t = last_page()
+    a = make(t, click(1), BOOKED, click(3), BOOKED)
+    a.model.uncalled = lambda step: "Finish" in step or "Requests" in step  # it has to be pressed all the same
+    task = run_with_yes(a, request_)
+    assert t.did == ["Next", "Finish"] and task.outcome == "done", (t.did, task.result, task.history)
+
+
+def test_a_booking_in_other_words_is_not_called_unmentioned(make):
+    t = pages(start=["Book table"], go={"Book table": ["say Your table is booked"]})
+    a = make(t, click(1), BOOKED)
+    said = []
+    a.log = said.append
+    run_with_yes(a, "I need a table for six")
+    assert t.did == ["Book table"] and not any("did not mention" in x for x in said), said
+
+
+def test_booked_is_not_believed_when_the_request_was_not_understood(make):
+    t = last_page()
+    task = run_with_yes(make(t, click(1), *[BOOKED] * 6), "find us a table for six")
+    assert t.did == ["Next"] and task.outcome == "failed" and "anything was booked" in task.result, task.result
+
+
+def test_booked_is_believed_after_a_step_the_user_agreed_to(make):
+    t = pages(start=["Reserve 5:20"], go={"Reserve 5:20": ["say 5:20 is yours"]})
+    task = run_with_yes(make(t, click(1), BOOKED), "find us a table for six")
+    assert t.did == ["Reserve 5:20"] and task.outcome == "done", (task.result, task.history)
+
+
+@pytest.mark.parametrize("first", ["Check availability", "Terrace", "6 people", "Use my location"])
+def test_a_yes_to_another_step_does_not_make_booked_true(make, first):
+    t = pages(start=[first], go={first: ["say Any requests?", "field Requests", "Finish"]})
+    task = run_with_yes(make(t, click(1), *[BOOKED] * 6), "find us a table for six")
+    assert t.did == [first] and task.outcome == "failed", (task.result, task.history)
+
+
+def test_a_meeting_may_be_called_booked(make):
+    t = pages(start=["New event"], go={"New event": ["field Title", "Save"], "Save": ["say Friday", "Meeting"]})
+    replies = [click(1), fill(1), click(2), {"left": "x", "done": "The meeting with Anna is booked for tomorrow."}]
+    assert run_with_yes(make(t, *replies), "schedule a meeting with Anna tomorrow").outcome == "done"
+
+
+def test_saying_the_need_again_does_not_book_twice(make):
+    t = pages(start=["Book table"], go={"Book table": ["say Your table is booked", "Book table", "Close"]})
+    ask = {"left": "x", "ask": "Anything else?"}
+    a = make(t, click(1), ask, *[BOOKED] * 5)
+    task = a.submit("I need a table for six")
+    end = time.monotonic() + 10
+    while not task.finished.wait(0.01) and time.monotonic() < end:
+        if a.state == "confirming" and a._answer is None:
+            a.submit("yes")
+        elif a.state == "paused":
+            a.submit("we need a table by the window")
+    assert t.did == ["Book table"] and task.outcome == "done", (t.did, task.result, task.history)
+
+
+def test_what_is_left_out_twice_is_not_offered_again(make):
+    t = last_page()
+    t.labels = ["field Name", "Next"]
+    a = make(t, fill(1), click(2), *[click(2), BOOKED] * 2, click(3), BOOKED)
+    a.model.uncalled = lambda step: "Requests" in step
+    task = run_with_yes(a, "I need a table for six")
+    assert t.did[1:] == ["Next", "Finish"] and task.outcome == "done", (t.did, task.result, task.history)
+    first, second = json.dumps(a.model.rules[4]), json.dumps(a.model.rules[6])  # after each refused "done"
+    assert '"enum": [2, 3]' in first and '"enum": [2, 3]' not in second and '"enum": [3]' in second
+
+
+def test_no_tables_left_is_an_answer(make):
+    t = pages(start=["Search"], go={"Search": ["say No tables left tonight"]})
+    replies = [click(1), {"left": "x", "done": "There are no tables left tonight."}]
+    assert run_with_yes(make(t, *replies), "can we get a table for six tonight").outcome == "done"
+    t = pages(start=["Accept all cookies"], go={"Accept all cookies": ["Check availability"],
+                                                "Check availability": ["say Sorry"]})
+    replies = [click(1), click(1), {"left": "x", "done": "There is no availability tonight."}]
+    assert run_with_yes(make(t, *replies), "can we get a table for six tonight").outcome == "done"
+
+
+@pytest.mark.parametrize("says", [BOOKED["done"], "The form is filled in with the full name and six people.",
+                                  "The terrace is full, so I selected a table inside for six.",
+                                  "No table was free on the terrace, so a table inside was chosen."])
+def test_an_open_form_is_not_an_answer(make, says):
+    replies = [{"left": "x", "done": says}] * 6
+    assert run_with_yes(make(last_page(), click(1), *replies), "I need a table for six tonight").outcome == "failed"
+
+
+def test_a_footer_is_no_confirmation(make):
+    t = pages(start=["Next"], go={"Next": ["field Name", "Finish", "say © The Corner Table. All rights reserved."]})
+    assert run_with_yes(make(t, click(1), *[BOOKED] * 6), "find us a table for six").outcome == "failed"
+
+
+def test_a_form_that_loads_late_is_no_booking(make):
+    t = pages(start=["Reserve"], go={"Reserve": ["say Loading"]})
+    t.scroll = lambda *_: setattr(t, "labels", ["field Name", "Finish"]) or t._go("down")
+    a = make(t, click(1), {"left": "x", "steps": [{"do": "scroll", "text": "down"}]}, *[BOOKED] * 6)
+    task = run_with_yes(a, "find us a table for six")
+    assert t.did == ["Reserve", "down"] and task.outcome == "failed", (t.did, task.result, task.history)
+
+
+def test_what_was_left_out_comes_back_when_the_user_or_the_form_needs_it(make):
+    for ask in (True, False):
+        t = pages(start=["field Phone", "field Name", "Send"], go={"Send": ["say Message sent"]})
+        press = t.press
+        t.press = lambda obs, e, t=t, press=press: press(obs, e) if t.values.get("field Name") else t._go("empty")
+        real = t.observe
+        t.observe = lambda real=real, t=t: replace(real(), window="Form")
+        between = {"left": "x", "ask": "Which name?"} if ask else click(3)
+        a = make(t, fill(1), *[fill(2), {"left": "x", "done": "It was sent."}] * 2, between, fill(2, "Anna"), click(3),
+                 {"left": "x", "done": "It was sent."})
+        seen = []
+        a.model.uncalled = lambda step, seen=seen: "Name" in step and (seen.append(1) or len(seen) < 3)
+        task = a.submit("send a message to Sam")
+        end = time.monotonic() + 10
+        while not task.finished.wait(0.01) and time.monotonic() < end:
+            if a.state == "confirming" and a._answer is None:
+                a.submit("yes")
+            elif a.state == "paused":
+                a.submit("the name is Anna")
+        assert '"enum": [1, 2]' in json.dumps(a.model.rules[6]), (ask, task.history)
+
+
+@pytest.mark.parametrize("start,later", [(["Reserve"], ["field Name", "Finish"]), (["Terrace", "Reserve"], None), (["Terrace", "Next"], None),
+                                         (["6 people", "Reserve"], None)])
+def test_a_form_that_goes_on_is_no_booking(make, start, later):
+    t = pages(start=start, go={start[0]: ["say Loading"] if later else [*start, "say Selected"]})
+    replies = [click(1), {"left": "x", "steps": [{"do": "wait"}]}] if later else [click(1)]
+    a = make(t, *replies, *[BOOKED] * 6)
+    if later:
+        run = a._run
+        a._run = lambda step, *r: setattr(t, "labels", later) or t._go("wait") if step["do"] == "wait" else run(step, *r)
+    task = run_with_yes(a, "find us a table for six")
+    assert task.outcome == "failed" and t.did[0] == start[0], (t.did, task.result, task.history)

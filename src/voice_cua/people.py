@@ -292,6 +292,12 @@ _NOT_MADE = re.compile(r"\b(not|no longer|until|once|when|if|already|cannot|befo
 _TO_GO = re.compile(r"\W*(book|reserve|confirm|finish|complete|submit|place|pay)\b", re.I)
 
 
+def confirmed(obs: Observation) -> bool:
+    """Whether a text on screen says that a booking was made."""
+    return any(_MADE.search(e.label) and not _NOT_MADE.search(e.label) for e in obs.elements
+               if not e.interactive and len(e.label) < 200 and "rights reserved" not in e.label.lower())
+
+
 def made(before: Observation, after: Observation) -> bool:
     """Whether the screen newly says that the booking was made. A form that just opened has a button to make it."""
     had = {e.label for e in before.elements}

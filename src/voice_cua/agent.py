@@ -65,6 +65,10 @@ class Task:
     unsaved: list[str] = field(default_factory=list)  # fields changed on this page and not kept yet, as far as is known
     miscounts: int = 0  # steps held back because the number of people was not the one asked for
     own_count: bool = False  # the number of people on screen is the user's own affair now
+    took_over: bool = False  # the user had control for a while and may have done some of it
+    final: Observation | None = None  # the screen after an agreed step that left nothing more to fill in or press
+    again: list = field(default_factory=list)  # what was left out before "done" was refused on this screen
+    unbooked: bool = False  # it claimed a booking that nothing on screen confirms
     changes: int = 0  # steps that did more than open another page
     counted: bool = False  # the model was told once that there may be more to do
     since: int = 0  # steps with an effect since the user last said what to do
@@ -86,6 +90,16 @@ class Task:
     @property
     def words(self) -> str:
         return " ".join([self.request, *self.added])
+
+    @property
+    def meaning(self) -> str:
+        """The words of the request, with the verb that "I need a table for six" leaves out."""
+        needs = "buy" in self.owed and any(map(claims.needs_booking, [self.request, *self.added]))
+        return self.words + " (book it)" * needs
+
+    @property
+    def owed(self) -> dict[str, int]:
+        return claims.owed([self.request, *self.added])
 
     @property
     def missing(self) -> set[str]:
@@ -163,7 +177,7 @@ class Agent:
                 if did := claims.by_user(text):
                     self.task.record.count(did)
                 else:
-                    self.task.record.forget(claims.owed([text]))  # "send it again" needs a new one
+                    self.task.record.forget(claims.owed([text], needs=False))  # "send it again" needs a new one
                 self.task.since = 0
                 self.task.counts.clear()
                 self.task.unclear.clear()
@@ -175,8 +189,9 @@ class Agent:
                 self.task.since = 0
             if self._pause_why == "takeover":  # the user may have done it
                 self.task.record.maybe |= self.task.missing
-                self.task.own_count = True
+                self.task.own_count = self.task.took_over = True
             self.task.left_out.clear()
+            self.task.again.clear()
             self.task.drops = 0
             self._state = "running"
             self._cv.notify_all()
@@ -329,8 +344,9 @@ class Agent:
         now = obs.signature()
         ids = [i for i, e in enumerate(shown, 1) if e.interactive and e.enabled and not e.secure
                and task.useless.get(_key(e)) != now]
-        editable = [i for i in ids if shown[i - 1].editable and ("fill", _key(shown[i - 1])) not in task.left_out]
-        ids = [i for i in ids if ("press", _key(shown[i - 1])) not in task.left_out]
+        off = task.left_out + [k for k in task.again if task.again.count(k) > 1]
+        editable = [i for i in ids if shown[i - 1].editable and ("fill", _key(shown[i - 1])) not in off]
+        ids = [i for i in ids if ("press", _key(shown[i - 1])) not in off]
         if task.miscounts:  # telling the model once is not always enough, so what would be held back is not offered
             texts = _booking(task, obs)
             ids = [i for i in ids if not people.objection(texts, {"do": "click"}, shown[i - 1], obs)]
@@ -394,6 +410,7 @@ class Agent:
                 task.history.append(f"{_CLAIMED} {problem}")
                 if problem.endswith(_GO_ON):
                     task.since = 0  # the way there may lead through steps that look uncalled for
+                task.again += task.left_out  # what was left out twice is not offered a third time
                 task.left_out.clear()  # it may take another step after all
                 task.drops = 0
                 return
@@ -421,7 +438,11 @@ class Agent:
         if task.record.maybe:
             task.record.count(claims.shown(task.record.maybe, obs))
         stuck = self._stuck(task, obs)
-        if (missing := task.record.missing(want)) and not claims.says_no(task.words, out["done"]):
+        missing = task.record.missing(want)
+        if missing == {"buy"} and not (task.final or task.record.maybe) and claims.none_left(
+                [task.request, *task.added], out["done"]):
+            missing = set()
+        if missing and not claims.says_no(task.words, out["done"]):
             verbs = " or ".join(claims.verb(k) for k in sorted(missing))
             if missing <= stuck:
                 return UNCLEAR
@@ -452,6 +473,12 @@ class Agent:
         barred = set().union(*(claims.barred(t) for t in [task.request, *task.added])) - set(task.record.taken)
         if verb := claims.boasts(out["done"], barred):
             return f"nothing was {verb}, as the user wanted. Say what was done instead"
+        task.unbooked = self._made_up(task, obs, out["done"])
+        if task.unbooked:
+            if task.refused:  # a press that may have worked must not be repeated
+                return UNCLEAR
+            return ("nothing on screen says that it was booked. If the form is not finished, finish it. Do not start "
+                    "a new booking. If nothing was booked, say what was done instead")
         if not task.effects and not task.rejected and not _QUESTION.search(task.words):
             return "no step has been taken yet. Do what was asked, unless the screen shows that it is already so"
         seen = "\n".join(line for line in prompt.split("\n") if _CLAIMED not in line)  # a claim is not evidence
@@ -463,6 +490,13 @@ class Agent:
         if task.last_useless and (task.last_kind not in ("key", "link") or not task.effects):
             return "the last action changed nothing. Try another way, such as scrolling to find the right control"
         return None
+
+    def _made_up(self, task: Task, obs: Observation, report: str) -> bool:
+        """Whether the report claims a booking that was never made. The request may ask for one in words that `owed`
+        does not know. A last step that the user agreed to may be the booking, whatever the screen calls it."""
+        final = task.final and not claims.leads_on(task.final, obs, {"buy"}, "", task.words)  # or it loaded slowly
+        return (claims.says_booked(task.words, report) and not task.record.taken.get("buy") and not task.took_over
+                and not final and not claims.shown({"buy"}, obs) and not people.confirmed(obs))
 
     def _skipped(self, task: Task, obs: Observation, before: set[str] | None = None) -> str | None:
         """A switch on screen that the user named and nobody touched. Mentioned once each: it may be right already."""
@@ -516,6 +550,8 @@ class Agent:
             if task.record.maybe & task.missing:
                 return f"I tried, but could not confirm that it was {verbs}. Please check before trying again."
             return f"I could not confirm that it was {verbs}. Please check it."
+        if task.unbooked:
+            return "I could not confirm that anything was booked. Please check it."
         return "I could not confirm that this is finished. Please check it."
 
     def _prompt(self, task: Task, obs: Observation, shown: list[Element]) -> str:
@@ -552,7 +588,7 @@ class Agent:
                 and not _used(task, e)):
             return False
         risk = _risk(task, step, e, obs, None)
-        if risk and not task.agreed and safety.asked_for(risk, task.words):  # the user decides about this one
+        if risk and not task.agreed and safety.asked_for(risk, task.meaning):  # the user decides about this one
             return False
         ask = "\n".join([*self._so_far(task, obs), "", NEEDED.format(what)])
         t0 = time.monotonic()
@@ -676,7 +712,7 @@ class Agent:
             question += f" again, after {task.agreed[-1]}" if again else ""
             if not again and risk in task.refused:
                 question += " once more (nothing said that it was accepted the first time)"
-            question += " (you did not mention this)" if safety.unasked(risk, task.words) else ""
+            question += " (you did not mention this)" if safety.unasked(risk, task.meaning) else ""
             if not self._confirm(task, question, e.frame if e else None):
                 with self._cv:
                     if self.task is task:
@@ -732,6 +768,7 @@ class Agent:
                 task.record.forget({"save"})  # changed after saving, so it has to be saved again
         if not same:
             task.left_out.clear()
+        task.again.clear()  # also after a press that a form ignored: it may need the field that was left out
         name = ((e.label if e is not None else "") or step.get("text", ""))[:60]
         if not same:
             task.changes += not claims.only_moved(step, e, obs, after)
@@ -758,6 +795,10 @@ class Agent:
             else:  # accepted or not, nobody can tell
                 task.refused.append(risk)
                 effect += ". Nothing says that it was accepted, so read the screen"
+            goes_on = (safety.consents(name) or re.search(r"\b(availability|location|near me)\b", name, re.I)
+                              or claims.leads_on(obs, after, {"buy"}, name, task.words)
+                              or not claims.serves({"buy"}, step, e) and claims.goes_on(after))
+            task.final = None if goes_on else after
             kinds = {k for k in task.missing if claims.serves({k}, step, e)}
             if not kinds and not safety.consents(name):
                 kinds = {claims.first(task.missing, task.words)}

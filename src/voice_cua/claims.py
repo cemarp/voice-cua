@@ -116,6 +116,70 @@ _BAN = _re(r"\b(do not|don.?t|never|without|not to|stop before|instead of|no nee
 _BAN_ENDS = _re(rf"\s*({_SAME}|anything|button)?(\s+to (him|her|them|anyone|anybody|[\w']+))?"
                 r"(\s*\b(yet|now|for now|at all|please|until\b.*|unless\b.*|just))*"
                 r"\s*(?=$|[.;,:!?]|\b(and|then|but|just)\b)")
+# "I need a table for six" and "a table for two, please" ask for a booking without saying so. A table in a document, a
+# coffee table and an old reservation do not. In doubt it is no booking: `says_booked` still guards the report.
+_NUMBER = r"(\d+|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|one)"
+_DAY = (r"(tonight|today|tomorrow|(this|next) (week|weekend|evening|afternoon|morning|(mon|tues|wednes|thurs|fri|satur|"
+        r"sun)day)|(mon|tues|wednes|thurs|fri|satur|sun)day|lunch|dinner|breakfast|brunch)")
+_OUR = (r"(my|our) (\w+ )?(wife|husband|partner|family|friends?|team|kids|mum|mom|dad|parents|boss|girlfriend|"
+        r"boyfriend|colleagues|clients?|guests|group|party|birthday|anniversary|date)"
+        r"(.s (birthday|anniversary))?")
+_PEOPLE = r"(people|persons?|guests?|adults?|diners?|of us)"
+# What may follow the number, so that "for 12 months" and "for three products" are no parties.
+_THEN = (rf"(?=\W*$|[.,;!?]| (at|on|in|by|near|inside|outside|with|and|but|or|if|for|please|around|about|under|"
+         rf"somewhere|night|evening|{_DAY})\b)")
+_HOW_MANY = rf"{_NUMBER}( {_PEOPLE}\b| ?(am|pm|o.?clock)\b|{_THEN})"
+_KIND_OF = (r"((nice|good|quiet|cosy|private|small|big|large|bigger|larger|window|corner|outdoor|outside|indoor|inside|"
+            r"terrace|high|dinner|lunch|restaurant|hotel|table|room|single|double|twin|family)\s+){0,2}")
+_WORD = (r"( with a (\w+ )?view| (?!(for|of|with|showing|listing|comparing|that|which|where|cloth|lamp|runner|saw|"
+         r"tennis|mat|leg|top|plan|chart)\b)[\w'’]+)")
+_TABLE = (rf"{_KIND_OF}table\b(?={_WORD}{{0,5}} for (about |around |the |a (party|group|family) of )?"
+          rf"({_HOW_MANY}|(us|me|{_OUR}|{_DAY}){_THEN})"
+          rf"|{_WORD}{{0,3}} ({_DAY}(?!['’]s)|(inside|outside)(?! (the|this|that|a|my)\b)|on the terrace|by the window|"
+          r"in the garden)\b)")
+_ROOM = (rf"{_KIND_OF}room\b(?={_WORD}{{0,5}} for ({_NUMBER} (nights?|{_PEOPLE})|tonight|tomorrow|"
+         r"the (night|weekend))\b)")
+_BOOKING = (rf"{_KIND_OF}(reservation|booking)\b(?! (number|reference|code|form|page|system|confirmation|app|website|"
+            r"site|link|button|sheet|template|report|details|id|fee|tool|calendar|policy|invoice|receipt|history|list|"
+            r"summary|letter|agent|office|service|email)\b)")
+_WE = r"(i|we)"
+_VERY = r"( (really|just|also|still|do|now|urgently|like))*"
+_WANTS = (rf"({_WE}(.ll| will| would|.d)?{_VERY} (need|want|require|like|love)( like)?|"
+          rf"{_WE}( am| are|.m|.re) (gonna|going to) (need|want)|"
+          rf"(can|could|may|might) {_WE}( please)? (get|have)|"
+          r"(get|grab|find and book|arrange|organi[sz]e|secure|sort( out)?)( (me|us))?)")
+_TO_BOOK = (rf"({_WE}(.ll| will| would|.d)?{_VERY} ((need|want|like|love) to|wanna)|"
+            rf"{_WE}( am| are| was| were|.m|.re) (looking|hoping|trying|wanting) to|"
+            rf"(can|could|may|might) {_WE}( please)?(?! (book|reserve) (?!(a|an|another) ({_TABLE}|{_ROOM}))))")
+_HELLO = r"((hi|hello|hey|good (morning|afternoon|evening))( there)? )?"
+_NEEDS = _re(rf"{_HELLO}({_WANTS} (a|an|another) ({_TABLE}|{_ROOM}|{_BOOKING})|"
+             rf"({_TO_BOOK} )?(make|get|have|arrange|organi[sz]e|secure)( (me|us))? (a|an|another) {_BOOKING}|"
+             rf"{_TO_BOOK} (get|have|arrange|organi[sz]e|secure) (a|an|another) ({_TABLE}|{_ROOM})|"
+             rf"{_TO_BOOK} (book|reserve)\b)")
+_ONLY_NAMED = _re(rf"{_HELLO}(a |another )?{_KIND_OF}(table|reservation|booking) for {_HOW_MANY}")
+# Looking around first, keeping the last step for oneself, changing an old booking, or another sort of table.
+_NO_BOOKING = _re(r"\b(what|which|whether|(is|are) there|how (much|many|long)|show me|find out|compare|comparing|"
+                  r"see if|check (if|for|on|with)|tell me (?!when|once)|let me|myself|for me to|(just|only) "
+                  r"(look|browse|brows)(ing)?|not yet|never ?mind|wait (for|until|till)|ask me|stop there|"
+                  r"the rest|leave (it|the|that)|"
+                  r"(i.?ll|i will|i can|i.?m going to) (then )?(press|click|finish|do|confirm|book|take|handle|submit|"
+                  r"complete|pay|decide)|forget it|"
+                  r"(don.?t|do not|never|without|before you|stop before) (\w+ ){0,2}(book|reserv|confirm|finish|"
+                  r"complet|submit|press|click|commit|do)\w*|"
+                  r"(change|update|modify|move|cancel|delete) (my|our|the|it|that)|"
+                  r"cancell?(ed|ing)|moved|changed|updated|deleted|refund(ed)?|opened|"
+                  r"(put|add|stick|note|write) (it|that|this) (on|in|to|down)\b(?!.*\bcalendar)|"
+                  r"columns?|rows?|cells?|spreadsheet|document|template|names|headers?|"
+                  r"(open|in|into) (word|excel|pages|numbers|notion|docs|google docs|sheets)|"
+                  r"dollars|pounds|euros|wood(en)?|furniture)\b|"
+                  r"[$€£]")
+# "Can I book a table online" asks about the rules.
+_MAY_I = _re(r"^\W*(can|could|may|might) (i|we)\b.*\b(without|(more|less|fewer) than|online|dogs?|pets?|allowed|"
+             r"possible|in advance)\b")
+_TELL_AFTER = _re(r"\btell me (what|which) (time|one|table|day) (you|it|we)\b")
+_WRITING = _re(r"\b(add|note|write|type|search|look for|task|remind(er)?|call(ed)?|post|comment|repl(y|ied)|e-?mail|"
+               r"message|tell|text|say(ing)?|titled?|named?|paste|translate|dictate|enter)\b")
+_PLANS = _re(r"\b(calendar|events?|meetings?|appointments?|schedule|to-?do|list)\b")
 _COUNT = {"two": 2, "three": 3, "four": 4, "five": 5, "both": 2}
 
 
@@ -129,13 +193,18 @@ def _clauses(text: str) -> list[tuple[int, str]]:
     return out
 
 
-def owed(texts: list[str]) -> dict[str, int]:
-    """How many steps of each kind a request, with what was added to it, asks for and does not rule out."""
+def owed(texts: list[str], needs: bool = True) -> dict[str, int]:
+    """How many steps of each kind a request, with what was added to it, asks for and does not rule out. Without
+    `needs`, only commands count: "we need a table by the window" is no order to book once more."""
     wanted: dict[str, int] = {}
     for text in texts:
-        text = _REMIND.sub(" please ", text)
+        said, text = text, _REMIND.sub(" please ", text)
         for name, n in _asked(text).items():
             wanted[name] = max(n, wanted.get(name, 0))
+        # "A table for six" may also be the name of the event or task that the first request was about.
+        if needs and needs_booking(said) and (said is texts[0] or not (
+                _WRITING.search(texts[0]) or _PLANS.search(texts[0]))):
+            wanted.setdefault("buy", 1)
         for name in barred(text):
             wanted.pop(name, None)
     return wanted
@@ -170,6 +239,19 @@ def _asked(text: str) -> dict[str, int]:
             if m.start() < inside and _BARE.match(text[m.end():]) and not _NOT_A_COMMAND.search(text[:m.start()]):
                 wanted.setdefault(kind.name, 1)
     return wanted
+
+
+def needs_booking(text: str) -> bool:
+    """Whether a request asks for a booking in other words than "book", as in "I need a table for six"."""
+    text = _TELL_AFTER.sub("", " ".join(text.split()))
+    if _NO_BOOKING.search(text) or _MAY_I.search(text):
+        return False
+    for n, (start, clause) in enumerate(_clauses(text)):
+        if _WRITING.search(text[:start]):
+            return False  # it may be what to write
+        if _NEEDS.match(clause) or n == 0 and _ONLY_NAMED.match(clause):
+            return True
+    return False
 
 
 def barred(text: str) -> set[str]:
@@ -327,6 +409,11 @@ class Record:
             and not _re(r"search|find|password").search(o.label) for o in new)
 
 
+def goes_on(obs: Observation) -> bool:
+    """Whether a button on screen would book, or lead there."""
+    return any(_NEXT.match(b.label) or serves({"buy"}, {"do": "click"}, b) for b in _buttons(obs.elements))
+
+
 def _buttons(elements) -> list[Element]:
     return [o for o in elements if o.role in ("button", "menuitem") and o.enabled]
 
@@ -338,8 +425,12 @@ def _does(pattern: re.Pattern, kind: Kind, label: str, e: Element | None) -> boo
     return not _TOPICS.search(label) or kind.name in ("save", "delete") and m.start() == 0
 
 
+_NO_NEWS = _re(r"\brights reserved\b|\bbooked \d[\d,]* times\b|\breserved (parking|seating)\b")
+
+
 def _status(kind: Kind, text: str, alone: bool = True) -> bool:
     """Whether a text reports that it happened. `alone` accepts a single word, as next to the button just pressed."""
+    text = _NO_NEWS.sub(" ", text)
     if len(text) > 140 or not kind.news.search(text) or _NOT_YET.search(text) or _ERROR.search(text):
         return False
     if kind.name != "buy" and _WHEN.search(text):
@@ -495,6 +586,45 @@ def boasts(report: str, names: set[str]) -> str | None:
         if m and not _NOT_YET.search(report[max(0, m.start() - 25):m.start()]):
             return k.verb
     return None
+
+
+_BOOKED = _re(r"\b(booked|reserved)\b(?! (out|up|by|for (a|the|an)|parking|seating)\b)|"
+              r"\b(booking|reservation|table)\b[^.!?]{0,40}?\b(confirmed|secured)\b|"
+              r"\b(booking|reservation)\b[^.!?]{0,40}?\b(made|complete|completed|placed|successful|created|done)\b|"
+              r"\b(made|placed|completed|confirmed|secured|finished|got) (you )?(a|an|the|your) ([\w-]+ ){0,2}"
+              r"(booking|reservation)\b|\bsecured (you )?(a|the|your) ([\w-]+ ){0,2}table\b")
+_NOT_BOOKED = _re(r"\b(not|no|nothing|none|never|cannot|unable|will|to be|yet|before|until|once|when|if|can|could|"
+                  r"would|fully|already|ready|failed)\b|n.t\b")
+# Requests to get a table, in whatever words. Only for these is "booked" in a report checked: a meeting is "booked" by
+# saving it, and "Room A is reserved" may be the answer to a question.
+_GETS_TABLE = _re(r"\b(find|get|grab|sort|sort out|need|want|like|love|have|take|arrange|secure|organi[sz]e|make|"
+                  rf"line up|try for|see about|pick|choose|there)( (me|us|out))? (a|an|another|some) {_KIND_OF}"
+                  rf"(tables?|reservation|booking)\b|{_ONLY_NAMED.pattern}|"
+                  rf"\b(are there )?(any|some) {_KIND_OF}tables\b.*\b(grab|get|take|book)\b")
+_LOOKUP = _re(r"^\W*((is|are) there|(check|see|find out|tell me|do|did|does|when|what|which|where|how)\b.*"
+              r"\b(i|we)( already| still)? (have|had|got))\b(?!.*\b(grab|get|take|book|have it)\b)|"
+              r"\b(meeting|conference|pivot|coffee|columns?|"
+              r"rows?|spreadsheet)\b")
+
+
+_NONE_LEFT = _re(r"\b(no|not any|n.t any|n.t a|without) ([\w-]+ ){0,3}(tables?|rooms?|places?|seats?|slots?|times?)\b|"
+                 r"\b(fully booked|booked (out|up)|sold out|(not|n.t|un) ?available|(is|are|completely|all) full|"
+                 r"no availability|nothing( \w+)? (available|free|left))\b")
+_WENT_ON = _re(r"\b(select(ed)?|chose|chosen|picked|filled|set|submitted|completed|entered|instead)\b")
+
+
+def none_left(texts: list[str], report: str) -> bool:
+    """Whether the report answers "can we get a table" with a no. A command to book still has to be carried out."""
+    return "buy" not in owed(texts, needs=False) and bool(_NONE_LEFT.search(report)) and not (
+        _WENT_ON.search(report) or says_booked(" ".join(texts), report))
+
+
+def says_booked(request: str, report: str) -> bool:
+    """Whether a report claims that a table was booked, after a request to get one."""
+    if not (m := _GETS_TABLE.search(request)) or _WRITING.search(request[:m.start()]) or _LOOKUP.search(request):
+        return False
+    return any((m := _BOOKED.search(s)) and not _NOT_BOOKED.search(s[:m.end()])
+               for s in re.split(r"[.!?,;]\s+|\b(?:and|but|so)\b", report))
 
 
 # Buttons that keep what was changed in a form. Submit is not one: a form may be filled in without sending it.

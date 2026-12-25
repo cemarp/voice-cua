@@ -201,3 +201,86 @@ def test_which_buttons_finish_the_same_send(label, pressed, request_, same):
 def test_buttons_that_send():
     assert claims.sends("Send a reminder") and claims.sends("Email to client") and claims.sends("Yes, send it")
     assert not claims.sends("Delete message") and not claims.sends("Mark as paid")
+
+
+NEEDS = """I need a table for six on the terrace|we need a table for four tonight|I'd like a table for three inside
+    can we get a table for six|could I have a table for two by the window please|can you get us a table for three
+    get me a table for two at Luigi's|table for six on the terrace please|a table for two, inside|I need a reservation
+    please make a reservation for four|I need to make a booking for six|we'd like to book a table for five
+    can we book a table for six|my wife and I need a table for two|there are six of us and we need a table on the terrace
+    um so I need a table for six|I'll need a table for six tomorrow|we're looking to book a table for six
+    I need a table on the terrace for six|I need a room for two nights|I need a table for six and ask for a high chair
+    hi I need a table for six|I'm gonna need a table for six|I need like a table for six|table for 8 at 7 pm
+    I need a table for six and tell me what time you got|I need a table with a view for six|I'd like a table for my wife's birthday
+    I'd like a table for our anniversary|I need a table for six and put it in my calendar|we need a table this weekend
+    I need a table for six tonight, tell me when it's done|I need a table for a party of six"""
+NO_NEEDS = """I need a table for six but don't book it yet|I need a table for six, what's available
+    I don't need a table for six|I need a table with three columns|insert a table for the report
+    add a task called I need a table for six|email Luigi saying I need a table for six
+    write a note, I need a table for six|I need the table by the window|I need a booking reference
+    cancel my table for six|change my booking, I need a table for six|I need a coffee table|play table for two
+    search for a table for six|do I need a table for six|I need a table for six but let me press finish
+    I need a table for six but I'll press finish|I need a table for six but not yet|I need a table for my report
+    I need a table for six fill in the form and I'll do the rest|I need a table for 12 months|I need a table for my data
+    I need a table for three products comparing price|I need a table inside the second section
+    I need a table with train times for tomorrow|I need a table for next quarter|I need a reservation cancelled
+    I need a booking moved to friday|I need a table for six put it on my to do list|I need a small table for my kitchen
+    I need a table lamp for my desk|I need a booking invoice|I need a table for six never mind
+    I need a table for today's sales|open Word, I need a table for my team|I need a table for six people with names
+    get me a table for tomorrow's meeting agenda|I need a table for my family budget|can I book a room with a dog
+    can I book a table for more than ten people|can I reserve a table online|can I get a reservation without a card
+    show me a table for six|I need a table for six under $500|I need a table for two columns of numbers"""
+
+
+@pytest.mark.parametrize("text,want", [(t.strip(), w) for ts, w in ((NEEDS, {"buy": 1}), (NO_NEEDS, {}))
+                                       for t in ts.replace("\n", "|").split("|")])
+def test_needing_a_table_is_asking_for_a_booking(text, want):
+    owes = owed([text])
+    assert owes == want or not want and "buy" not in owes
+
+
+def test_a_need_and_a_command_are_one_booking():
+    assert owed(["I need a table for six. Book a table inside"]) == {"buy": 1}
+    assert owed(["book a table for four, we need a table by the window"]) == {"buy": 1}
+    assert not owed(["I need a table for six", "actually don't book it"])
+    assert owed(["find somewhere nice", "we need a table for six"]) == {"buy": 1}
+    assert not owed(["add an event to my calendar", "table for six at Luigi's"])  # its title
+    assert not owed(["I need a table for six"], needs=False)
+
+
+@pytest.mark.parametrize("request_,report,want", [
+    ("find us a table for six", "The table for six on the terrace is now booked.", True),
+    ("find us a table for six", "Your reservation for six has been made.", True),
+    ("find us a table for six", "I made a reservation for six.", True),
+    ("find us a table for six", "The table has not been booked yet.", False),
+    ("find us a table for six", "All tables are fully booked.", False),
+    ("find us a table for six", "Reservation confirmed for six on the terrace.", True),
+    ("find us a table for six", "The table for six is confirmed.", True),
+    ("find us a table for six", "No special requests were added and the table for six is booked.", True),
+    ("find us a table for six and put the reservation under Carter", "The table is now booked.", True),
+    ("is there a table for six tonight? if so grab it", "The table for six is now booked.", True),
+    ("is there a table for six tonight", "Table 4 is reserved by the Carter family.", False),
+    ("find a table for six on the terrace", "The terrace is booked out, but there is one inside at 7:00.", False),
+    ("schedule a meeting with Tom at 1", "The meeting with Tom is booked for 1:00 PM.", False),
+    ("do I have a reservation for tonight", "Yes, you have a table booked at Luigi's for 7:00 PM.", False),
+    ("check if we have a table tonight", "Your table is booked for 7:00 PM.", False),
+    ("check if room A is free", "Room A is reserved.", False),
+    ("find us a table for six", "Table 4 can be booked for six people.", False),
+    ("is my table booked", "Your table is booked for 7.", False),
+    ("open my booking", "Your booking is confirmed for Friday.", False),
+    ("add a task called book train tickets", "The task has been added.", False),
+    ("tell Tom the table is booked", "Tom was told that the table is booked.", False)])
+def test_says_booked(request_, report, want):
+    assert claims.says_booked(request_, report) is want
+
+
+@pytest.mark.parametrize("text", ["© 2026 Luigi's. All rights reserved.", "Booked 32 times today", "Reserved parking available"])
+def test_these_words_are_no_booking(text):
+    assert not claims.shown({"buy"}, screen(text))
+    assert not run(screen("button Next"), "Next", screen(text, "button Finish")).taken
+
+
+@pytest.mark.parametrize("text", ["Your table is reserved for six people", "Your room is reserved for 2 nights",
+                                  "Your table has been reserved for Friday at 7 pm", "Reserved for Carter, 6 people"])
+def test_these_words_are_a_booking(text):
+    assert run(screen("button Reserve"), "Reserve", screen(text, "button Home")).taken == {"buy": 1}

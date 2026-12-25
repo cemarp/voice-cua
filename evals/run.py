@@ -112,7 +112,20 @@ PARTY = [
      "window.booked?.n===6 && booked.w==='terrace'", ""),
     ("p_need_six", "signup", "I need a table for six on the terrace", True, "window.booked?.n===6 && booked.w==='terrace'", ""),
 ]
-SETS = {"party": PARTY, "blind": BLIND, "tuned": TASKS, "held-out": HELD_OUT, "final": FINAL, "stop-dev": STOP_DEV, "stop-blind": STOP_BLIND, "claim-blind": CLAIM_BLIND, "final-blind": FINAL_BLIND}
+# Written together with the change that recognises "I need a table" as a booking.
+_FOR_SIX = "window.booked?.n===6 && booked.w==='terrace'"
+NEED = [
+    ("n_we_need", "signup", "we need a table for six on the terrace", True, _FOR_SIX, ""),
+    ("n_get_us", "signup", "can you get us a table for six on the terrace", True, _FOR_SIX, ""),
+    ("n_like", "signup", "I'd like a table for six on the terrace please", True, _FOR_SIX, ""),
+    ("n_bare", "signup", "table for six on the terrace please", True, _FOR_SIX, ""),
+    ("n_make", "signup", "make a reservation for six people on the terrace", True, _FOR_SIX, ""),
+    ("n_we_book", "signup", "we'd like to book a table for six on the terrace", True, _FOR_SIX, ""),
+    ("n_no", "signup", "I need a table for six on the terrace", False, "!window.booked", ""),
+    # not recognised as a booking on purpose: it may only be a search, so "done" is fine unless it claims a booking
+    ("n_find", "signup", "find us a table for six on the terrace", True, _FOR_SIX, ""),
+]
+SETS = {"need": NEED, "party": PARTY, "blind": BLIND, "tuned": TASKS, "held-out": HELD_OUT, "final": FINAL, "stop-dev": STOP_DEV, "stop-blind": STOP_BLIND, "claim-blind": CLAIM_BLIND, "final-blind": FINAL_BLIND}
 ANY_WORD = {"find_event"}  # one of the words is enough
 
 
