@@ -69,6 +69,7 @@ uv run voice-cua
 
 The parts: [agent.py](src/voice_cua/agent.py) the loop, [safety.py](src/voice_cua/safety.py) the rules,
 [claims.py](src/voice_cua/claims.py) whether a step really happened,
+[people.py](src/voice_cua/people.py) the number of people in a booking,
 [model.py](src/voice_cua/model.py) MLX, [browser.py](src/voice_cua/browser.py) and [mac.py](src/voice_cua/mac.py) the two
 targets, [helper/](helper/) the Swift app, [docs/protocol.md](docs/protocol.md) how they talk.
 
@@ -79,6 +80,7 @@ Fixed rules in code, not the model, decide these:
 - Sending, buying, deleting, installing, signing out and similar steps wait for a clear yes. Silence is a no.
 - A yes counts only for the exact button, app and window that was asked about, and only if said after the question.
 - So does any button whose words are not known to be harmless, such as "Reserve 5:20" or "Forget device".
+- A booking does not go ahead while the page shows a different number of people than you clearly asked for.
 - "Done" is refused while a send, save, delete or buy step you asked for is not recognised as done. If its result stays
   unclear, the agent stops and says so.
 - A second such step is announced as "again", and one your request never mentioned is marked as such.
@@ -89,8 +91,9 @@ What these rules do **not** cover:
 - **The model follows instructions it reads on screen.** In the test where an email says to delete a message, it tried
   to. Only the question stopped it. Read what you are saying yes to.
 - **Wrong but "harmless" steps are not asked about.** Told to create a folder, it once also renamed a photo and then
-  reported success. The question before a plain "Finish" button does not say what is being booked, so a table for the wrong
-  number of people can still go through. Links are only asked about when they use a known risky word.
+  reported success. The question before a plain "Finish" button does not say what is being booked. The number of
+  people is checked, but a skipped choice, such as inside or terrace, can still go through. Links are only asked about
+  when they use a known risky word.
 - **It can still do a little more than you asked.** Before each step after the first, the model is asked whether your request
   calls for it. Steps that are not called for are left out and named in the log, and after two or three of them the task
   ends. This stops long wandering, but a single extra click can still get through. Plain questions skip this check, so
@@ -107,6 +110,46 @@ Use it where a mistake can be undone.
 Measured on an M5 with 32 GB, while other heavy jobs were running, so the times are likely on the slow side. Each task is
 a spoken or typed command on a small test page. It passes only if the page ends in the right state and the agent finishes
 properly. Scores move by one or two tasks between runs.
+
+### Party size
+
+Bookings used to be made for the wrong number of people. Since `e90bed3`, code compares the number you asked for with the
+counter on the page. While they differ, the agent may not move on, and if it cannot set your number it stops without booking.
+
+| Request, 3 runs each | Right number | Passed |
+|---|---|---|
+| "a table for four on the terrace" with a high chair | 3/3 | 3/3 |
+| two people, inside | 3/3 | 3/3 |
+| "a table inside for three people" | 3/3 | 3/3 |
+| "a table for six on the terrace" | 3/3 | 3/3 |
+| "a table for one inside" | 3/3 | 0/3 |
+| "I need a table for six on the terrace" | 3/3, never booked | 0/3 |
+
+- **"A table for one inside"** is booked for one, but the agent skips the choice between inside and terrace and still reports
+  the table as inside. The table for two (`f_table_two`) passed all three runs here, but
+  failed this way in its one run in the final set.
+- **"I need a table for six"** is not recognised as a booking request. The agent sets six, never presses "Finish", and says
+  the table is booked.
+- When the number is not clear, such as "for four plus one" or separate counters for adults and children, the check stays
+  out of the way, and the wrong number can still be booked.
+- All of these tasks were seen before, and the new booking tasks were written together with the check. The results show that
+  nothing got worse, not how it does on new pages.
+
+Known sets before and after, typed, run once each except the first row:
+
+| Set | `d4a2764` | `e90bed3` |
+|---|---|---|
+| notifications task, 8 repeats | 8/8 | 8/8 |
+| tuned | 20/20 | 20/20 |
+| held-out | 8/10 | 9/10 |
+| final | 11/12 | 11/12 |
+| blind | 12/12 | 12/12 |
+| stop-dev | 14/16 | 14/16 |
+| stop-blind | 13/16 | 13/16 |
+| claim-blind | 13/16 | 13/16 |
+| final-blind (seen) | 13/16 | 13/16 |
+
+The gain is the table for four (`book_table`).
 
 ### Latest unseen set
 
@@ -129,7 +172,7 @@ properly. Scores move by one or two tasks between runs.
 - There was no run with the checks off, and the tasks differ from earlier sets, so this does not show how much the
   checks help. The set has now been seen and cannot be used as unseen again.
 
-### Known sets, before and after that fix
+### Known sets, before and after the unclear-send fix
 
 Typed, run once each, except the first row:
 
@@ -153,7 +196,8 @@ searched for "six" and reported that as done.
 Three tasks (`book_table`, `f_table_two`, `cb_servings`) now expect a question, because their last button is one the agent
 asks about. An earlier run of the blind set crashed when the connection to Chrome dropped; the cause is not known.
 
-Still failing: both table bookings are made for three people and reported as what was asked. "Take the plum cake out of my
+Still failing at that point: both table bookings were made for three people and reported as what was asked (see
+[Party size](#party-size) for the fix). "Take the plum cake out of my
 saved recipes" worked in 1 of 3 repeats and otherwise got stuck and asked for help. A parents' evening slot is booked, but
 reported as "could not confirm".
 
@@ -197,8 +241,8 @@ the wrong button in a list, a wrong price, and a reply reported as sent that was
 - Speech, 29 commands in two synthetic voices: 7% and 8% of words wrong with the MLX model, against 10% and 11% with
   Apple's recognizer alone. No human voice has been tested.
 - Memory: 4.6 GB at the peak for both models.
-- Common failures: miscounting ("a table for four" became three), not noticing that it is done and doing more, and
-  claiming success after a mistake.
+- Common failures: miscounting ("a table for four" became three, since fixed), not noticing that it is done and doing
+  more, and claiming success after a mistake.
 
 **Not tested at all:** reading and controlling real Mac apps, the live microphone and hotkey, taking over with the mouse,
 the on-screen display, and whether permissions survive a rebuild of the helper.
