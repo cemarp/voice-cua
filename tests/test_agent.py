@@ -1213,3 +1213,22 @@ def test_other_links_are_only_tried_while_the_step_is_not_on_this_page(make, her
     a.submit("open my draft to Priya and send it")
     until(lambda: a.state != "thinking" and len(a.model.prompts) >= 3)
     assert t.did == went
+
+
+INVOICE = {"start": ["Email to client", "Mark as paid"], "go": {
+    "Email to client": ["say Emailed to Harbour Cafe", "Send a reminder", "Mark as paid"],
+    "Send a reminder": ["say Reminder went out", "Send a reminder"]}}
+
+
+@pytest.mark.parametrize("replies", [(DONE, click(2), DONE), (click(2), DONE)])
+def test_nothing_more_is_sent_while_the_first_result_is_unclear(make, replies):
+    t = pages(**INVOICE)
+    task = run_with_yes(make(t, click(1), *replies), "send the draft invoice to Harbour Cafe")
+    assert t.did == ["Email to client"] and task.outcome == "failed", (t.did, task.outcome, task.history)
+    assert 'I pressed "Email to client"' in task.result and "Please check" in task.result
+
+
+def test_a_preview_is_still_sent(make):
+    t = pages(start=["Email to client"], go={"Email to client": ["say Preview", "Send"], "Send": ["say Message sent"]})
+    task = run_with_yes(make(t, click(1), DONE, click(2), DONE), "send the draft invoice to Harbour Cafe")
+    assert t.did == ["Email to client", "Send"] and task.outcome == "done", (t.did, task.result, task.history)

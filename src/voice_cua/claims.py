@@ -409,7 +409,32 @@ def question(before: Observation, after: Observation) -> set[str]:
     return {b.label for b in out + on} if out and on else set()
 
 
-def leads_on(before: Observation, after: Observation, kinds, pressed: str) -> bool:
+_SENDS = _re(r"\b(send|submit|post|publish|tweet|hand in|e-?mail|message|text|reply|respond|forward|share)\b")
+_SEND_ON = _re(r"\W*((yes|ok|confirm|and|now|anyway|it|this|that|them|the|my|your|to|send|submit|post|publish|"
+               r"tweet|hand|in|message|e-?mail|reply|text|comment|form|request|response|draft|copy of)\b\W*)+")
+_ANOTHER = _re(r"\b(an?|another|new|more)\b")
+
+
+def sends(label: str) -> bool:
+    """Whether a button sends something, as opposed to "Delete message"."""
+    start = re.sub(r"^\W*((yes|ok|okay|confirm|and|now|go ahead)\b\W*)*", "", label, flags=re.I)
+    return bool(_SENDS.match(start) or re.search(r"\bsend\b", label, re.I))
+
+
+def finishes_send(label: str, pressed: str, request: str) -> bool:
+    """Whether a button would finish the sending that `pressed` started. "Send" on a preview does. "Send a reminder"
+    is a different message, unless the request speaks of a reminder."""
+    if not _SENDS.search(label):
+        return False
+    if _SENDS.search(pressed):  # it may well be sent already, so only the plain step itself counts
+        if _ANOTHER.search(label) or not _BY_NAME["send"].sure.search(label):
+            return False
+    said = set(re.findall(r"\w+", request.lower()))
+    rest = " ".join(w for w in re.findall(r"[\w-]+", label) if w.lower() not in said and w.lower() not in ("a", "an"))
+    return not rest or bool(_SEND_ON.fullmatch(rest))
+
+
+def leads_on(before: Observation, after: Observation, kinds, pressed: str, request: str = "") -> bool:
     """Whether a press opened the way to the real step, as opposed to being that step. Only what was not there before
     counts: the other "Reserve" buttons in a list are not the next step."""
     if question(before, after):
@@ -421,6 +446,9 @@ def leads_on(before: Observation, after: Observation, kinds, pressed: str) -> bo
             return True
         if o.role == "link" and _re(r"\b(check ?out|continue|next)\b").search(o.label):
             return True
+        if "send" in kinds and sends(o.label) and not _WRITES.match(o.label) and not finishes_send(
+                o.label, pressed, request):
+            continue
         if o.role in ("button", "menuitem") and not _PLACES.search(o.label) and (  # also while it is still disabled
                 _NEXT.match(o.label) or "send" in kinds and _WRITES.match(o.label) or serves(kinds, {"do": "click"}, o)
                 or first and o.label.lower().startswith(first)):

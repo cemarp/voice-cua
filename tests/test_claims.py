@@ -185,3 +185,19 @@ def test_taking_something_out_is_deleting_it(text, want):
     ("turn off the light", "The light is already off.", False), ("open the settings", "The settings have been opened.", False)])
 def test_claims_a_change(request_, report, want):
     assert claims.claims_a_change(request_, report) is want
+
+
+@pytest.mark.parametrize("label,pressed,request_,same", [
+    ("Send a reminder", "Email to client", "send the draft invoice to Harbour Cafe", False),
+    ("Send another", "Send", "send it", False), ("Send a copy to accounts", "Submit", "submit the form", False),
+    ("Forward", "Email to client", "send the invoice", False), ("Email to client", "Email to client", "send the invoice", False),
+    ("Send", "Email to client", "send the draft invoice to Harbour Cafe", True), ("Yes, send it", "Send", "send it", True),
+    ("Send invoice", "Email to client", "send the draft invoice", True), ("Submit anyway", "Submit", "submit it", True),
+    ("Send a message", "Contact seller", "message the seller", True)])
+def test_which_buttons_finish_the_same_send(label, pressed, request_, same):
+    assert claims.finishes_send(label, pressed, request_) is same
+
+
+def test_buttons_that_send():
+    assert claims.sends("Send a reminder") and claims.sends("Email to client") and claims.sends("Yes, send it")
+    assert not claims.sends("Delete message") and not claims.sends("Mark as paid")

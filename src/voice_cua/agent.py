@@ -483,6 +483,17 @@ class Agent:
             task.record.count(done)
         return task.missing & set(task.unclear)
 
+    def _sends_more(self, task: Task, obs: Observation, step: dict, e: Element | None) -> bool:
+        """Whether this would send something while nobody knows if the last press already did. Then the user has to
+        look first: a second message cannot be taken back."""
+        if "send" not in task.unclear or "send" not in self._stuck(task, obs):
+            return False
+        label = (e.label if e is not None else "") or step.get("text", "")
+        if step["do"] == "key":
+            return "send" not in task.guessed
+        return claims.sends(label) and not (
+            "send" in task.guessed and claims.finishes_send(label, task.unclear["send"], task.words))
+
     def _footnote(self, task: Task, obs: Observation, closing: bool) -> str:
         notes = [f"I left out: {task.skipped}"] if closing else []
         if keep := self._unkept(task, obs):
@@ -624,6 +635,12 @@ class Agent:
             task.dead_kinds[step["do"]] = task.dead_kinds.get(step["do"], 0) + 1
             return self._count(task, step, what, obs)
         risk = _risk(task, step, e, obs, point)
+        # A form that is still there with its text was probably refused: the question says so, and it may go again.
+        if risk and risk not in task.refused and self._sends_more(task, obs, step, e):
+            with self._cv:
+                self._check()
+                self._finish_locked("failed", self._unsure_of(task))
+            raise Stopped("unclear")
         if risk:
             again = safety.repeats(risk, task.agreed, task.request)
             if e is not None and e.label in task.question:  # "Retract for everyone", after "Retract" asked back
@@ -701,7 +718,8 @@ class Agent:
             task.question = claims.question(obs, after) if asks else set()
             # The way on may only show up later, on a slow page. A guess is also dropped when another step finds it.
             for k in [*task.unclear]:
-                if (step["do"] == "wait" or k in task.guessed) and not risk and claims.leads_on(obs, after, {k}, ""):
+                if (step["do"] == "wait" or k in task.guessed) and not risk and claims.leads_on(
+                        obs, after, {k}, task.unclear[k] if k == "send" else "", task.words):
                     del task.unclear[k]
         if risk and not same and claims.bounced(obs, after):
             task.refused.append(risk)
@@ -720,7 +738,7 @@ class Agent:
             else:
                 task.guessed -= kinds
             for k in kinds & task.missing if not told else ():
-                if claims.leads_on(obs, after, {k}, name):
+                if claims.leads_on(obs, after, {k}, name, task.words):
                     task.unclear.pop(k, None)
                 else:
                     task.unclear[k] = name
