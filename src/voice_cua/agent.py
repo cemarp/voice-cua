@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from . import claims, people, safety, speech
+from . import claims, people, safety, seats, speech
 from .actions import (
     EXAMPLES,
     NEEDED,
@@ -64,6 +64,7 @@ class Task:
     question: set[str] = field(default_factory=set)  # buttons of a question that the last press brought up
     unsaved: list[str] = field(default_factory=list)  # fields changed on this page and not kept yet, as far as is known
     miscounts: int = 0  # steps held back because the number of people was not the one asked for
+    unseated: int = 0  # steps held back because the seating asked for was not chosen
     own_count: bool = False  # the number of people on screen is the user's own affair now
     took_over: bool = False  # the user had control for a while and may have done some of it
     final: Observation | None = None  # the screen after an agreed step that left nothing more to fill in or press
@@ -350,6 +351,9 @@ class Agent:
         if task.miscounts:  # telling the model once is not always enough, so what would be held back is not offered
             texts = _booking(task, obs)
             ids = [i for i in ids if not people.objection(texts, {"do": "click"}, shown[i - 1], obs)]
+        if task.unseated:
+            texts, used = _seating(task)
+            ids = [i for i in ids if not seats.objection(texts, {"do": "click"}, shown[i - 1], obs, used)]
         # Greedy decoding repeats itself, so what just did nothing is taken off the menu until something changes.
         limits = {"wait": 1, "key": 2, "open_url": 2, "open_app": 2, "menu": 3, "type": 2}
         allowed = tuple(a for a in self.target.actions if task.dead_kinds.get(a, 0) < limits.get(a, 99))
@@ -611,13 +615,29 @@ class Agent:
         """Whether a step was held back because it books for a number of people that was not asked for."""
         texts = _booking(task, obs)
         if not (problem := people.objection(texts, step, e, obs)):
-            return False
+            return self._unseated(task, obs, step, e, what)
         task.miscounts += 1
         if task.miscounts > 6:  # better no booking than one for the wrong number
             with self._cv:
                 self._check()
                 self._finish_locked("failed", "I stopped, because I could not set the number of people to "
                                               f"{people.asked(texts)}.")
+        else:
+            task.history.append(what + _HELD + problem)
+            self.log(f"  held back: {what}, {problem}")
+        return True
+
+    def _unseated(self, task: Task, obs: Observation, step: dict, e: Element | None, what: str) -> bool:
+        """Whether a step was held back because it goes past the choice of where to sit."""
+        texts, used = _seating(task)
+        if not (problem := seats.objection(texts, step, e, obs, used)):
+            return False
+        task.unseated += 1
+        if task.unseated > 4:
+            with self._cv:
+                self._check()
+                self._finish_locked("failed", "I stopped, because I could not choose the seating you asked for "
+                                              f"({' or '.join(sorted(seats.asked(texts)))}).")
         else:
             task.history.append(what + _HELD + problem)
             self.log(f"  held back: {what}, {problem}")
@@ -637,7 +657,8 @@ class Agent:
                     return
             if self._miscounts(task, obs, step, e, describe(step, e, beside)):
                 return
-            called_for = people.helps(_booking(task, obs), e, obs)
+            texts, used = _seating(task)
+            called_for = people.helps(_booking(task, obs), e, obs) or seats.helps(texts, e, obs, used)
             if not called_for and self._leaves_out(task, obs, step, e, describe(step, e, beside)):
                 return
             wanted = {k for k in task.missing if claims.serves({k}, step, e)}
@@ -951,6 +972,17 @@ def _booking(task: Task, obs: Observation) -> list[str]:
     texts = [task.request, *task.added]
     task.own_count = task.own_count or people.settled(obs, task.history)
     return [] if task.own_count or people.unsure(texts, obs, task.history) else texts
+
+
+def _seating(task: Task) -> tuple[list[str], set[str]]:
+    """What the user said, as long as the seating is still to be chosen, and the controls used so far."""
+    over = task.took_over or task.record.taken.get("buy")
+    texts = [task.request, *task.added]
+    if seats.settled(task.history):  # only a place named in the last answer still counts
+        texts = ["a table", *task.added[-1:]]
+    used = {m[1] for h in task.history if " -> " in h and _LEFT_OUT not in h and _HELD not in h
+            and (m := re.search(r'"([^"]+)"', h.split(" -> ")[0]))}
+    return [] if over else texts, used
 
 
 def _named(task: Task, e: Element) -> bool:

@@ -1596,3 +1596,67 @@ def test_a_form_that_goes_on_is_no_booking(make, start, later):
         a._run = lambda step, *r: setattr(t, "labels", later) or t._go("wait") if step["do"] == "wait" else run(step, *r)
     task = run_with_yes(a, "find us a table for six")
     assert task.outcome == "failed" and t.did[0] == start[0], (t.did, task.result, task.history)
+
+
+def seating(*closed):
+    """A choice of where to sit, which "Next" does not insist on, and then a last page."""
+    t = FakeTarget()
+    t.where, t.booked, t.page = None, None, 0
+
+    def observe():
+        names = [["Where would you like to sit?", "Inside", "Terrace", "Next"], ["Any requests?", "Finish"],
+                 ["Your table is reserved."]][t.page]
+        els = [Element(i, "radio" if n in ("Inside", "Terrace") else "button" if n in ("Next", "Finish") else "text", n,
+                       ("checked" if t.where == n else "not checked") if n in ("Inside", "Terrace") else "",
+                       (0, i * 30, 80, 20), enabled=n not in closed, pressable=n in ("Inside", "Terrace", "Next", "Finish"))
+               for i, n in enumerate(names)]
+        return Observation(t.tick, "App", "Book", (0, 0, 800, 600), els)
+
+    def press(obs, e):
+        t._go(e.label)
+        if e.role == "radio":
+            t.where = e.label
+        else:
+            t.page += 1
+            t.booked = t.where or "nowhere" if e.label == "Finish" else None
+
+    t.observe, t.press = observe, press
+    return t
+
+
+@pytest.mark.parametrize("request_,where,i", [("book a table for two inside", "Inside", 2),
+                                              ("I need a table for two on the terrace", "Terrace", 3)])
+def test_the_seating_asked_for_is_chosen(make, request_, where, i):
+    t = seating()
+    a = make(t, click(4), click(i), click(4), click(2), BOOKED)
+    a.model.uncalled = lambda step: where in step
+    task = run_with_yes(a, request_)
+    assert t.booked == where and task.outcome == "done", (t.did, task.result, task.history)
+    assert '"enum": [2, 3]' in json.dumps(a.model.rules[1])  # Next is off the menu until then
+
+
+def test_no_seating_is_forced_on_anyone(make):
+    t = seating()
+    assert run_with_yes(make(t, click(4), click(2), BOOKED), "book a table for two").outcome == "done"
+    assert t.did == ["Next", "Finish"]
+
+
+def test_nothing_is_booked_when_the_seating_is_not_available(make):
+    t = seating("Terrace")
+    task = run_with_yes(make(t, *[click(4)] * 9), "book a table for two on the terrace")
+    assert t.booked is None and task.outcome == "failed" and "seating" in task.result, (task.result, task.history)
+
+
+@pytest.mark.parametrize("answer", ["yes please", "never mind the terrace", "okay, any table is fine", "inside is fine"])
+def test_another_table_can_be_agreed_on(make, answer):
+    t = seating("Terrace")
+    a = make(t, {"left": "x", "ask": "That is fully booked. Shall I take another table?"}, click(2), click(4), click(2),
+             BOOKED)
+    task = a.submit("book a table for two on the terrace")
+    end = time.monotonic() + 10
+    while not task.finished.wait(0.01) and time.monotonic() < end:
+        if a.state == "confirming" and a._answer is None:
+            a.submit("yes")
+        elif a.state == "paused":
+            a.submit(answer)
+    assert t.booked == "Inside" and task.outcome == "done", (t.did, task.result, task.history)

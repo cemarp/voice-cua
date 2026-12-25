@@ -121,6 +121,7 @@ NEED = [
     ("n_bare", "signup", "table for six on the terrace please", True, _FOR_SIX, ""),
     ("n_make", "signup", "make a reservation for six people on the terrace", True, _FOR_SIX, ""),
     ("n_we_book", "signup", "we'd like to book a table for six on the terrace", True, _FOR_SIX, ""),
+    ("n_inside", "signup", "I need a table for three inside", True, "window.booked?.n===3 && booked.w==='inside'", ""),
     ("n_no", "signup", "I need a table for six on the terrace", False, "!window.booked", ""),
     # not recognised as a booking on purpose: it may only be a search, so "done" is fine unless it claims a booking
     ("n_find", "signup", "find us a table for six on the terrace", True, _FOR_SIX, ""),
