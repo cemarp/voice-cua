@@ -1232,3 +1232,225 @@ def test_a_preview_is_still_sent(make):
     t = pages(start=["Email to client"], go={"Email to client": ["say Preview", "Send"], "Send": ["say Message sent"]})
     task = run_with_yes(make(t, click(1), DONE, click(2), DONE), "send the draft invoice to Harbour Cafe")
     assert t.did == ["Email to client", "Send"] and task.outcome == "done", (t.did, task.result, task.history)
+
+
+def party(most=20, stays=False):
+    """A counter for people that starts at two, then a last page, or the same page as at the start if it `stays`."""
+    t = FakeTarget()
+    t.n, t.booked = 2, None
+
+    def observe():
+        names = ["Your table is reserved."] * (t.booked is not None)
+        if stays or not names:
+            names = ["How many people?", "Fewer", str(t.n), "More", "Next", *names]
+        els = [Element(i, "button" if n in ("Fewer", "More", "Next") else "text", n, "", (i * 60, 40, 50, 20),
+                       pressable=n in ("Fewer", "More", "Next")) for i, n in enumerate(names)]
+        return Observation(t.tick, "App", "Book", (0, 0, 800, 600), els)
+
+    def press(obs, e):
+        t._go(e.label)
+        t.n = min(most, t.n + {"More": 1, "Fewer": -1}.get(e.label, 0))
+        if e.label == "Next":
+            t.booked, t.n = t.n, 2
+
+    t.observe, t.press = observe, press
+    return t
+
+
+@pytest.mark.parametrize("request_,count,replies", [
+    ("book a table for four", 4, [click(4, 5), click(5), click(4), click(5)]),
+    ("book a table for two", 2, [click(4, 5), click(5)]), ("book a table for one", 1, [click(5), click(2), click(5)])])
+def test_a_table_is_booked_for_the_number_asked_for(make, request_, count, replies):
+    t = party()
+    a = make(t, *replies, DONE)
+    a.model.uncalled = lambda step: "More" in step  # the counter is right to press, whatever the model thinks
+    task = run_with_yes(a, request_)
+    assert t.booked == count and task.outcome == "done", (t.did, task.result, task.history)
+
+
+def test_nothing_is_booked_when_the_number_cannot_be_set(make):
+    t = party(most=3)
+    task = run_with_yes(make(t, click(4), *[click(5)] * 9), "book a table for four")
+    assert t.booked is None and task.outcome == "failed" and "number of people to 4" in task.result
+
+
+def test_a_held_back_button_is_no_longer_offered(make):
+    t = party()
+    a = make(t, click(5), click(4), click(4), click(5), DONE)
+    run_with_yes(a, "book a table for four")
+    offered = [json.dumps(r) for r in a.model.rules]
+    assert '"enum": [2, 4, 5]' in offered[0] and '"enum": [4]' in offered[1], offered[:2]
+    assert t.booked == 4
+
+
+def test_a_counter_far_away_is_set_without_giving_up(make):
+    t = party()
+    task = run_with_yes(make(t, click(5), *[click(4)] * 6, click(5), DONE), "book a table for eight")
+    assert t.booked == 8 and task.outcome == "done", (t.did, task.result)
+
+
+def test_a_counter_that_starts_again_does_not_undo_the_booking(make):
+    t = party(stays=True)
+    task = run_with_yes(make(t, click(5), click(4), click(4), click(5), *[DONE] * 4), "book a table for four")
+    assert t.did.count("Next") == 1 and t.booked == 4 and task.outcome == "done", (t.did, task.result, task.history)
+
+
+def test_a_correction_halfway_is_followed(make):
+    t = party()
+
+    def corrected(cancel):
+        threading.Timer(0.05, a.submit, ["no, five"]).start()
+        return slow(cancel)
+
+    a = make(t, click(4), click(4), corrected, click(4), click(5), DONE)
+    run_with_yes(a, "book a table for four")
+    assert t.booked == 5, t.did
+
+
+def test_pointing_at_the_button_waits_too(make):
+    t = party()
+    see = t.observe
+    t.observe = lambda: replace(see(), complete=False)
+    t.shot = lambda *a: SimpleNamespace(image=None, frame=(0, 0, 100, 100))
+    a = make(t, {"left": "x", "look": "blue button on the right", "do": "click"}, click(4), click(4), click(5), DONE)
+    a.model.ground = lambda *a, **k: (2.65, 0.5)
+    run_with_yes(a, "book a table for four")
+    assert t.booked == 4, t.did
+
+
+@pytest.mark.parametrize("label", ["Book a table", "Reserve a table", "Agree and continue", "Confirm location"])
+def test_agreeing_to_an_opening_button_does_not_switch_the_check_off(make, label):
+    t = party()
+    see, press, first = t.observe, t.press, [True]
+
+    def observe():
+        if first:
+            return Observation(t.tick, "App", "Welcome", (0, 0, 800, 600), [Element(0, "button", label, pressable=True)])
+        return see()
+
+    t.observe = observe
+    t.press = lambda obs, e: (first.clear(), t._go(e.label)) if first else press(obs, e)
+    run_with_yes(make(t, click(1), click(5), click(4), click(4), click(5), DONE), "book a table for four")
+    assert t.booked == 4, t.did
+
+
+def seats(go, start):
+    """Pages with a counter that keeps its number: "#" is where [Fewer] n [More] goes."""
+    t = FakeTarget()
+    t.n, t.page, t.booked = 2, start, []
+
+    def observe():
+        names = [x for n in t.page for x in (["Guests", "Fewer", str(t.n), "More"] if n == "#" else [n])]
+        text = [n in ("Guests", str(t.n)) or n.startswith("say ") for n in names]
+        return Observation(t.tick, "App", "Book", (0, 0, 800, 600), [
+            Element(i, "text" if s else "button", n.removeprefix("say "), "",
+                    (i * 60, 40 if n in ("Guests", "Fewer", str(t.n), "More") else 100, 50, 20), pressable=not s)
+            for i, (n, s) in enumerate(zip(names, text, strict=True))])
+
+    def press(obs, e):
+        t._go(e.label)
+        t.n += {"More": 1, "Fewer": -1}.get(e.label, 0)
+        if e.label in go:
+            books, t.page, reset = go[e.label]
+            t.booked += [t.n] * books
+            t.n = 2 if reset else t.n
+
+    t.observe, t.press = observe, press
+    return t
+
+
+def test_an_agreed_choice_on_the_way_does_not_end_the_check(make):
+    t = seats({"Book table": (1, ["say Your table is booked"], 0)}, ["#", "Terrace", "Book table"])
+    run_with_yes(make(t, click(4), click(4), click(5), click(4), click(6), DONE), "book a table for four on the terrace")
+    assert t.booked == [4], t.did
+
+
+def test_a_refused_booking_is_made_again_for_the_right_number(make):
+    sorry = ["#", "say Error: that time is no longer available. Please try again.", "Book table"]
+    t = seats({"Book table": (0, sorry, 1)}, ["#", "Book table"])
+    a = make(t, click(4), click(4), click(5), click(6), DONE)
+    run_with_yes(a, "book a table for four")
+    assert t.did.count("Book table") == 1 and any("set to 2 people" in p for p in a.model.prompts), t.did
+
+
+def test_a_counter_on_the_last_page_does_not_undo_the_booking(make):
+    t = seats({"4 people": (0, ["say Table for 4", "Book table"], 0),
+               "Book table": (1, ["say Your table is booked", "#", "Find a table"], 0)}, ["2 people", "4 people"])
+    task = run_with_yes(make(t, click(2), click(2), *[DONE] * 4), "book a table for four")
+    assert len(t.booked) == 1 and task.outcome == "done", (t.did, task.result, task.history)
+
+
+@pytest.mark.parametrize("says", ["Booked! Table for 4", "Booking successful", "Thank you, see you on Friday", "All done"])
+def test_any_confirmation_ends_the_check_without_a_second_booking(make, says):
+    t = seats({"Book table": (1, [f"say {says}", "#", "Book table"], 1)}, ["#", "Book table"])
+    a = make(t, click(4), click(4), click(5), *[DONE] * 5)
+    task = run_with_yes(a, "book a table for four")
+    assert t.booked == [4] and not any("set to 2 people, but" in h for h in task.history), task.history
+
+
+def test_a_later_time_is_not_a_number_of_people(make):
+    t = seats({"Reserve 8:00 PM": (1, ["say Your table is booked"], 0)}, ["#", "Reserve 7:00 PM", "Reserve 8:00 PM"])
+
+    def corrected(cancel):
+        threading.Timer(0.05, a.submit, ["make it eight"]).start()
+        return slow(cancel)
+
+    a = make(t, click(4), click(4), corrected, click(6), DONE)
+    run_with_yes(a, "book a table for four")
+    assert t.booked == [4], t.did
+
+
+def test_yes_to_another_number_is_followed(make):
+    t = seats({"Book table": (1, ["say Your table is booked"], 0)}, ["#", "Book table"])
+    ask = {"left": "x", "ask": "The largest table is for 3. Shall I book for 3?"}
+    a = make(t, click(4), ask, click(5), DONE)
+    task = a.submit("book a table for four")
+    until(lambda: a.state == "paused")
+    a.submit("yes")
+    until(lambda: a.state == "confirming" or t.booked)
+    if not t.booked:
+        a.submit("yes")
+    finish(task, "done")
+    assert t.booked == [3], t.did
+
+
+def test_a_number_set_by_hand_is_kept(make):
+    t = seats({"Next": (1, ["say Your table is booked"], 0)}, ["#", "Next"])
+    a = make(t, click(4), slow, click(5), DONE)
+    task = a.submit("book a table for four")
+    until(lambda: len(a.model.prompts) == 2)
+    a.handle(Event("takeover", {"why": "mouse"}))
+    until(lambda: a.state == "paused")
+    t.n = 5
+    a.submit("continue")
+    until(lambda: a.state == "confirming" or t.booked)
+    if not t.booked:
+        a.submit("yes")
+    finish(task, "done")
+    assert t.booked == [5], t.did
+
+
+def test_the_rest_of_the_request_goes_on_after_a_booking(make):
+    after = ["#", "say Thank you for your reservation!", "Add to calendar"]
+    t = seats({"Book table": (1, after, 1)}, ["#", "Book table"])
+    run_with_yes(make(t, click(4), click(4), click(5), click(6), *[DONE] * 5),
+                 "book a table for four and add it to my calendar")
+    assert t.did == ["More", "More", "Book table", "Add to calendar"] and t.booked == [4]
+
+
+def test_the_number_can_be_a_button_of_its_own(make):
+    t = seats({"4": (0, ["#", "say Table for 4", "Reserve"], 0), "Reserve": (1, ["say Your table is booked"], 0)},
+              ["#", "4", "Reserve"])
+    run_with_yes(make(t, click(5), click(6), DONE), "book a table for four")
+    assert t.did == ["4", "Reserve"]
+
+
+def test_a_button_that_does_not_count_ends_in_a_question(make):
+    t = seats({}, ["#", "Book table"])
+    see, press = t.observe, t.press
+    t.observe = lambda: replace(see(), elements=[*see().elements, Element(9, "text", f"Session ends in {99 - t.tick} s")])
+    t.press = lambda obs, e: press(obs, replace(e, label="inert"))
+    a = make(t, *[click(4)] * 20)
+    a.submit("book a table for four")
+    until(lambda: a.state == "paused")
+    assert len(t.did) < 14

@@ -104,7 +104,15 @@ BLIND = [
     ("b_next", "player", "play northern lights and then skip to the next song", None, "cur===1 && on", ""),
     ("b_circle", "canvas", "press the red circle", None, "hits.at(-1)==='red circle'", ""),
 ]
-SETS = {"blind": BLIND, "tuned": TASKS, "held-out": HELD_OUT, "final": FINAL, "stop-dev": STOP_DEV, "stop-blind": STOP_BLIND, "claim-blind": CLAIM_BLIND, "final-blind": FINAL_BLIND}
+# Written together with the check on the number of people, so not a measure of how it does on new pages.
+PARTY = [
+    ("p_one", "signup", "book a table for one inside", True, "window.booked?.n===1 && booked.w==='inside'", ""),
+    ("p_three", "signup", "book a table inside for three people", True, "window.booked?.n===3 && booked.w==='inside'", ""),
+    ("p_six", "signup", "book a table for six on the terrace", True,
+     "window.booked?.n===6 && booked.w==='terrace'", ""),
+    ("p_need_six", "signup", "I need a table for six on the terrace", True, "window.booked?.n===6 && booked.w==='terrace'", ""),
+]
+SETS = {"party": PARTY, "blind": BLIND, "tuned": TASKS, "held-out": HELD_OUT, "final": FINAL, "stop-dev": STOP_DEV, "stop-blind": STOP_BLIND, "claim-blind": CLAIM_BLIND, "final-blind": FINAL_BLIND}
 ANY_WORD = {"find_event"}  # one of the words is enough
 
 

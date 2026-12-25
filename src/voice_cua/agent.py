@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from . import claims, safety, speech
+from . import claims, people, safety, speech
 from .actions import (
     EXAMPLES,
     NEEDED,
@@ -63,6 +63,8 @@ class Task:
     guessed: set[str] = field(default_factory=set)  # kinds in `unclear` for which the button had no known word
     question: set[str] = field(default_factory=set)  # buttons of a question that the last press brought up
     unsaved: list[str] = field(default_factory=list)  # fields changed on this page and not kept yet, as far as is known
+    miscounts: int = 0  # steps held back because the number of people was not the one asked for
+    own_count: bool = False  # the number of people on screen is the user's own affair now
     changes: int = 0  # steps that did more than open another page
     counted: bool = False  # the model was told once that there may be more to do
     since: int = 0  # steps with an effect since the user last said what to do
@@ -173,6 +175,7 @@ class Agent:
                 self.task.since = 0
             if self._pause_why == "takeover":  # the user may have done it
                 self.task.record.maybe |= self.task.missing
+                self.task.own_count = True
             self.task.left_out.clear()
             self.task.drops = 0
             self._state = "running"
@@ -328,6 +331,9 @@ class Agent:
                and task.useless.get(_key(e)) != now]
         editable = [i for i in ids if shown[i - 1].editable and ("fill", _key(shown[i - 1])) not in task.left_out]
         ids = [i for i in ids if ("press", _key(shown[i - 1])) not in task.left_out]
+        if task.miscounts:  # telling the model once is not always enough, so what would be held back is not offered
+            texts = _booking(task, obs)
+            ids = [i for i in ids if not people.objection(texts, {"do": "click"}, shown[i - 1], obs)]
         # Greedy decoding repeats itself, so what just did nothing is taken off the menu until something changes.
         limits = {"wait": 1, "key": 2, "open_url": 2, "open_app": 2, "menu": 3, "type": 2}
         allowed = tuple(a for a in self.target.actions if task.dead_kinds.get(a, 0) < limits.get(a, 99))
@@ -565,6 +571,22 @@ class Agent:
         task.skipped, task.drops = what, task.drops + 1
         return True
 
+    def _miscounts(self, task: Task, obs: Observation, step: dict, e: Element | None, what: str) -> bool:
+        """Whether a step was held back because it books for a number of people that was not asked for."""
+        texts = _booking(task, obs)
+        if not (problem := people.objection(texts, step, e, obs)):
+            return False
+        task.miscounts += 1
+        if task.miscounts > 6:  # better no booking than one for the wrong number
+            with self._cv:
+                self._check()
+                self._finish_locked("failed", "I stopped, because I could not set the number of people to "
+                                              f"{people.asked(texts)}.")
+        else:
+            task.history.append(what + _HELD + problem)
+            self.log(f"  held back: {what}, {problem}")
+        return True
+
     def _steps(self, task: Task, obs: Observation, shown: list[Element], steps: list[dict]) -> None:
         near = contexts(obs, shown)
         before = _controls(obs)
@@ -577,7 +599,10 @@ class Agent:
                 if e is None or beside and row_text(obs, e) != beside:
                     task.history.append(f"{describe(step, planned[i][1], beside)} -> skipped, no longer on screen")
                     return
-            if self._leaves_out(task, obs, step, e, describe(step, e, beside)):
+            if self._miscounts(task, obs, step, e, describe(step, e, beside)):
+                return
+            called_for = people.helps(_booking(task, obs), e, obs)
+            if not called_for and self._leaves_out(task, obs, step, e, describe(step, e, beside)):
                 return
             wanted = {k for k in task.missing if claims.serves({k}, step, e)}
             if wanted and (skipped := self._skipped(task, obs, wanted)):
@@ -620,6 +645,8 @@ class Agent:
         if _place(seen, was) != _place(now, e):
             task.dead_kinds["look"] = task.dead_kinds.get("look", 0) + 1
             task.history.append(f"look for \"{out['look']}\" -> skipped, the screen changed meanwhile")
+            return
+        if self._miscounts(task, now, {"do": out["do"]}, e, f'{out["do"]} "{out["look"]}"'):
             return
         self._act(task, now, step, e, point=(x, y), before=shot.image)
 
@@ -750,6 +777,12 @@ class Agent:
         if task.last_useless and e is not None and point is None:
             task.useless[_key(e)] = after.signature()
         task.history.append(f"{what} -> {effect}")
+        texts = _booking(task, obs)
+        if not same and not claims.bounced(obs, after):
+            task.own_count = (task.own_count or people.done_with(texts, e, obs, risk)
+                              or bool(risk) and people.made(obs, after))
+        if people.helps(texts, e, obs) and people.moved(obs, after):
+            return after  # setting a counter from 2 to 8 takes six presses of one button
         return self._count(task, step, what, after)
 
     def _cut_short(self, task: Task, what: str, risk: str | None, step: dict, e: Element | None) -> None:
@@ -870,6 +903,13 @@ def _pixels_differ(a, b) -> bool:
 
 def _key(e: Element) -> tuple:
     return e.role, e.label, round(e.frame[0]), round(e.frame[1])
+
+
+def _booking(task: Task, obs: Observation) -> list[str]:
+    """What the user said, for as long as the booking is still to be made and the number of people is clear."""
+    texts = [task.request, *task.added]
+    task.own_count = task.own_count or people.settled(obs, task.history)
+    return [] if task.own_count or people.unsure(texts, obs, task.history) else texts
 
 
 def _named(task: Task, e: Element) -> bool:
