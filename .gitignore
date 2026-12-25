@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+build/
+runs/
+.pytest_cache/
+.ruff_cache/
