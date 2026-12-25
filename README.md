@@ -93,8 +93,8 @@ What these rules do **not** cover:
   to. Only the question stopped it. Read what you are saying yes to.
 - **Wrong but "harmless" steps are not asked about.** Told to create a folder, it once also renamed a photo and then
   reported success. The question before a plain "Finish" button does not say what is being booked. The number of
-  people is checked, but a skipped choice, such as inside or terrace, can still go through. Links are only asked about
-  when they use a known risky word.
+  people and a choice between inside and terrace are checked, but other skipped choices can still go through. Links are
+  only asked about when they use a known risky word.
 - **It can still do a little more than you asked.** Before each step after the first, the model is asked whether your request
   calls for it. Steps that are not called for are left out and named in the log, and after two or three of them the task
   ends. This stops long wandering, but a single extra click can still get through. Plain questions skip this check, so
@@ -112,6 +112,43 @@ Measured on an M5 with 32 GB, while other heavy jobs were running, so the times 
 a spoken or typed command on a small test page. It passes only if the page ends in the right state and the agent finishes
 properly. Scores move by one or two tasks between runs.
 
+### Inside or terrace
+
+The agent used to skip the choice between inside and terrace and still report the table as you asked for it. Since `22430a2`
+it may not move on or finish while the seating you named is offered and not chosen. If it cannot choose it, it stops without
+booking and says so.
+
+| 15 booking tasks, 3 runs each | `9169de3` | `22430a2` |
+|---|---|---|
+| Passed, the 14 tasks from before | 33/42 | 40/42 |
+| "a table for one inside" | 0/3 | 3/3 |
+| "can you get us a table for six on the terrace" | 0/3 | 3/3 |
+| "I need a table for three inside" (new task) | not run | 3/3 |
+| "find us a table for six on the terrace" | 3/3 | 1/3 |
+
+- **"Find us a table" got no better.** In both failures the terrace was chosen, but the agent got stuck on the later "Any
+  requests?" page and never pressed "Finish". It booked nothing, and once said it had "submitted the booking request". In 8
+  more runs each, the old code passed 7 and the new code 6. In the failed new runs the model had been shown exactly the same
+  text as in runs of the old code up to where they parted, so the seating check did not cause it.
+- When the wording or the page is not clear, the check stays out of the way, so a wrong seating is still possible there.
+- The tasks were written together with the fix or seen before. They do not show how it does on new pages.
+
+Known sets before and after, typed, run once each except the first row:
+
+| Set | `9169de3` | `22430a2` |
+|---|---|---|
+| notifications task, 8 repeats | 8/8 | 8/8 |
+| tuned | 20/20 | 20/20 |
+| held-out | 9/10 | 9/10 |
+| final | 12/12 | 12/12 |
+| blind | 12/12 | 12/12 |
+| stop-dev | 14/16 | 14/16 |
+| stop-blind | 13/16 | 13/16 |
+| claim-blind | 13/16 | 14/16 |
+| final-blind (seen) | 13/16 | 13/16 |
+
+The extra pass in claim-blind is `cb_train`, which comes and goes on either version.
+
 ### "I need a table"
 
 Asked for a table without the word "book", the agent used to skip the last button and still say "booked". Since `9169de3`
@@ -125,7 +162,7 @@ you asked for a table, a report that it was booked is refused unless the screen 
 | Booked nothing when the final question was answered with no | 3/3 |
 | Passed | 33/42 |
 
-Eight of the nine failures are the skipped choice between inside and terrace. In the ninth the table was booked on the
+Eight of the nine failures are the skipped choice between inside and terrace, fixed since (see above). In the ninth the table was booked on the
 last step that the test allows. "I need a table for six on the terrace" passed all three runs.
 
 - A request in unusual wording can still be missed. The agent may then stop without booking, but should say so.
@@ -164,8 +201,8 @@ counter on the page. While they differ, the agent may not move on, and if it can
 | "a table for one inside" | 3/3 | 0/3 |
 | "I need a table for six on the terrace" | 3/3, never booked | 0/3 |
 
-- **"A table for one inside"** is booked for one, but the agent skips the choice between inside and terrace and still reports
-  the table as inside. The table for two (`f_table_two`) passed all three runs here, but
+- **"A table for one inside"** is booked for one, but the agent skipped the choice between inside and terrace and still reported
+  the table as inside. Fixed since, see above. The table for two (`f_table_two`) passed all three runs here, but
   failed this way in its one run in the final set.
 - **"I need a table for six"** was not recognised as a booking request at that point: the agent set six, never pressed
   "Finish", and said the table was booked. Fixed in `9169de3`, see above.
