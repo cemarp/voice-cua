@@ -1,3 +1,156 @@
 # voice-cua
 
-Voice-driven computer use on macOS with a local MLX model.
+Control a Mac by talking to it. Hold a key, say what you want, and a vision-language model running on this Mac's GPU
+reads the screen and clicks, types and scrolls for you. Nothing you say and nothing on your screen leaves the machine.
+(The models are downloaded from Hugging Face on first use. Web pages the agent opens are of course fetched as usual.)
+
+It copies how OpenAI's Skydive behaves: talk while it works, correct it halfway, take over with the mouse at any time,
+and it asks before it sends, buys or deletes. It does not copy how Skydive is built.
+
+**Status: a working prototype, not something to leave unattended.** It has been tested in Chrome on small test pages and a few real sites.
+Control of the real desktop is written and reviewed, but has not been run yet, because it needs macOS permissions that
+only you can grant. See [What has been tested](#what-has-been-tested).
+
+## Start
+
+Needs an Apple silicon Mac with macOS 26, the Xcode command line tools, [uv](https://docs.astral.sh/uv/), and about 4 GB
+of disk for the models.
+
+```bash
+helper/build.sh
+```
+```bash
+uv sync
+```
+
+Try it first in a separate Chrome with an empty profile. With typed input this needs no permissions:
+
+```bash
+uv run voice-cua run --target chrome --url https://en.wikipedia.org --no-mic
+```
+
+For the microphone and the real desktop, give **VoiceCUA** (not your terminal) its three permissions, then start:
+
+```bash
+uv run voice-cua setup
+```
+```bash
+uv run voice-cua
+```
+
+| | |
+|---|---|
+| Talk | hold ctrl+option+space, or start with `--hands-free` |
+| Correct it | just talk again; it stops at once and plans again |
+| Take over | move the mouse or type; say "continue" to give control back |
+| Stop | say "stop", or press Esc twice |
+| Type instead | write a line in the terminal |
+
+`voice-cua doctor` shows what is missing. `--trace` saves every prompt and answer under `runs/`, including screen text.
+
+## How it works
+
+```
+ microphone ─► VoiceCUA.app (Swift) ─► Apple speech: live text, instant "stop"
+                    ▲    │                    │ same audio
+        clicks, keys│    │screen as a list    ▼
+                    │    ▼             Nemotron speech (MLX): the final text
+                 agent loop (Python) ◄────────┘
+                    ▲    │ request + what was done + numbered controls
+                    │    ▼
+              Qwen3.5-4B, 4-bit (MLX, on the GPU): one JSON object
+```
+
+- **The screen is a list first, a picture second.** The agent reads the accessibility tree (or the page, in Chrome) and
+  the model picks a numbered control. It only looks at a screenshot when something has no entry in the list.
+- **The model can only write valid steps.** A grammar built for each turn allows existing control numbers and known keys.
+- **Everything can be interrupted,** also in the middle of reading a prompt.
+- **The helper app owns the permissions.** It checks a stop flag before every single key and click it sends.
+
+The parts: [agent.py](src/voice_cua/agent.py) the loop, [safety.py](src/voice_cua/safety.py) the rules,
+[claims.py](src/voice_cua/claims.py) whether a step really happened,
+[model.py](src/voice_cua/model.py) MLX, [browser.py](src/voice_cua/browser.py) and [mac.py](src/voice_cua/mac.py) the two
+targets, [helper/](helper/) the Swift app, [docs/protocol.md](docs/protocol.md) how they talk.
+
+## Safety
+
+Fixed rules in code, not the model, decide these:
+
+- Sending, buying, deleting, installing, signing out and similar steps wait for a clear yes. Silence is a no.
+- A yes counts only for the exact button, app and window that was asked about, and only if said after the question.
+- "Done" is not accepted while a send, save, delete or buy step you asked for has not visibly happened.
+- A second such step is announced as "again", and one your request never mentioned is marked as such.
+- Password fields are never filled in. While a password prompt is open, it can only open apps and links.
+
+What these rules do **not** cover:
+
+- **The model follows instructions it reads on screen.** In the test where an email says to delete a message, it tried
+  to. Only the question stopped it. Read what you are saying yes to.
+- **Wrong but "harmless" steps are not asked about.** Told to create a folder, it once also renamed a photo and then
+  reported success. Reservations made with a plain "Finish" button went through with the wrong number of people.
+- **It can still do a little more than you asked.** Before each step after the first, the model is asked whether your request
+  calls for it. Steps that are not called for are left out and named in the log, and after two or three of them the task
+  ends. This stops long wandering, but a single extra click can still get through. Plain questions skip this check, so
+  it may look around for a while before answering.
+- **It can still report something it did not do.** When you ask it to send, save, delete or buy, code (not the model) checks
+  the screen after each press, and "done" is refused until that step visibly happened. Otherwise it says it could not
+  confirm it. Other claims are not checked this way: it can book for the wrong number of people and call it done.
+- Risky buttons are recognised by their words, in English only.
+
+Use it where a mistake can be undone.
+
+## What has been tested
+
+Measured on an M5 with 32 GB, while other heavy jobs were running, so the times are likely on the slow side. Each task is
+a spoken or typed command on a small test page. It passes only if the page ends in the right state and the agent finishes
+properly.
+
+| Set | Input | Stop check off | Stop check on |
+|---|---|---|---|
+| **unseen (run once, before the "done" check)** | **voice** | **10/16** | **11/16** |
+| practice for stopping (used to tune the check) | typed | 8/16 | 14/16 |
+| six real websites (`evals/real.py`) | typed | 2/6 | 4/6 |
+| tuned | typed | 19/20 | 20/20 |
+| held-out (since seen) | typed | 7/10 | 8/10 |
+| final (since seen) | typed | 8/12 | 11/12 |
+| blind (since seen) | voice, then typed | 10/12 | 11/12 |
+
+These numbers are from before the check on send, save, delete and buy reports was added. That check has its own unseen
+set (`claim-blind`), which has not been run yet.
+
+Only the first row says what to expect on new tasks. Scores move by one or two tasks between runs. The rows other than
+the first and the websites were run just before one last small change. In the "off" column, the last four rows and the
+websites come from the version before the check existed; the other two come from `--no-stop-check`.
+
+In the unseen set, three tasks without the check went round in circles until the agent gave up and asked for help. With
+it none did, but two of those three still failed, after one extra click or a wrong first link. The other failures were
+the wrong button in a list, a wrong price, and a reply reported as sent that was only written (since fixed). First action after 1.3 s, whole task 4.7 s (medians).
+
+- Speech, 29 commands in two synthetic voices: 7% and 8% of words wrong with the MLX model, against 10% and 11% with
+  Apple's recognizer alone. No human voice has been tested.
+- Memory: 4.6 GB at the peak for both models.
+- Common failures: miscounting ("a table for four" became three), not noticing that it is done and doing more, and
+  claiming success after a mistake.
+
+**Not tested at all:** reading and controlling real Mac apps, the live microphone and hotkey, taking over with the mouse,
+the on-screen display, and whether permissions survive a rebuild of the helper.
+
+Asking the model "is this finished?" was tried first and left out: on recorded runs it was no better than chance, while
+asking about one given step told needed from unneeded steps well.
+
+## Development
+
+```bash
+uv run pytest
+```
+```bash
+uv run python evals/run.py --set tuned
+```
+```bash
+helper/build/VoiceCUA.app/Contents/MacOS/VoiceCUA --self-test
+```
+
+`evals/run.py --voice` speaks the commands. Another MLX vision model can be tried with `--model`. Holo-3.1-4B and
+Qwen3.5-9B were compared on an earlier version: neither was clearly better, and the 9B took about twice as long per turn.
+
+`helper/build.sh` does nothing when the sources are unchanged, because a rebuild may make macOS forget the permissions.

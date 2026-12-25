@@ -1,0 +1,806 @@
+"""The control loop: observe, decide with the local model, check, act. Interruptible at every point."""
+
+from __future__ import annotations
+
+import base64
+import json
+import re
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+from . import claims, safety, speech
+from .actions import (
+    EXAMPLES,
+    NEEDED,
+    closing_schema,
+    contexts,
+    describe,
+    pick_elements,
+    render,
+    schema,
+    system_prompt,
+    trim,
+    unsupported_numbers,
+)
+from .actions import beside as row_text
+from .types import ActionError, Element, Event, Observation, Stopped, Target
+
+_QUESTION = re.compile(r"\?|^\W*(what|when|where|which|who|whose|why|how|is|are|was|were|does|do|did|has|have|can|tell|"
+                       r"read|check|find|show|look)\b", re.I)
+# How sure the model must be that a step is not called for before the task ends there. Every step that was needed in
+# 100 recorded ones scored below this.
+UNCALLED = 0.0
+_PARTS = re.compile(r"\b(and|then)\b|,", re.I)  # more to have missed
+SECOND_IDEA = -0.7  # after one such step the next idea has to be clearly called for
+MAX_DROPS = 5  # scrolling gives a new screen, but must not go on for ever
+_CLAIMED = "said it was finished, but"
+_LEFT_OUT = " -> left out, the request does not call for it"
+REPEATABLE = ("scroll", "wait", "key")
+
+
+@dataclass
+class Task:
+    request: str
+    added: list[str] = field(default_factory=list)
+    history: list[str] = field(default_factory=list)
+    counts: dict[tuple, int] = field(default_factory=dict)
+    useless: dict[tuple, tuple] = field(default_factory=dict)  # (role, label, position) -> screen it did nothing on
+    last_useless: bool = False
+    left_out: list = field(default_factory=list)  # steps proposed on this screen that are not called for
+    skipped: str = ""  # the last step left out, in words
+    drops: int = 0  # steps left out since the last one that was called for
+    record: claims.Record = field(default_factory=claims.Record)  # what was sent, saved, deleted, bought
+    counted: bool = False  # the model was told once that there may be more to do
+    since: int = 0  # steps with an effect since the user last said what to do
+    unsure: bool = False  # the app did not say whether the last step worked
+    may_ask: bool = True
+    last_kind: str = ""
+    effects: int = 0  # steps that visibly changed something
+    dead_kinds: dict[str, int] = field(default_factory=dict)  # waits and keys that did nothing on this screen
+    agreed: list[str] = field(default_factory=list)  # risky steps the user said yes to, that then worked
+    rejected: int = 0  # times "done" was not believed
+    result: str = ""
+    outcome: str = ""  # done, declined, stopped, failed
+    turns: int = 0
+    started: float = field(default_factory=time.monotonic)
+    first_action_s: float | None = None
+    model_s: float = 0.0
+    finished: threading.Event = field(default_factory=threading.Event)
+
+    @property
+    def words(self) -> str:
+        return " ".join([self.request, *self.added])
+
+    @property
+    def missing(self) -> set[str]:
+        """Kinds of step the user asked for that have not visibly happened."""
+        return self.record.missing(claims.owed([self.request, *self.added]))
+
+
+class Agent:
+    """One task at a time. `submit` and `handle` may be called from any thread."""
+
+    def __init__(self, target: Target, model, log: Callable[[str], None] = print, max_turns: int = 30,
+                 confirm_timeout: float = 60, trace: Path | None = None,
+                 ears: speech.Ears | None = None):
+        self.target, self.model, self.log = target, model, log
+        self.max_turns, self.confirm_timeout, self.trace = max_turns, confirm_timeout, trace
+        self.ears = ears or speech.Ears(None, log)
+        self.system = system_prompt(target.actions)
+        self.task: Task | None = None
+        self._cv = threading.Condition(threading.RLock())
+        self._state = "idle"  # idle, running, paused, confirming
+        self._pause_why = ""
+        self._answer: bool | None = None
+        self._asked_at = self._deadline = 0.0  # when the open question was shown, and when silence becomes a no
+        self._began: float | None = None  # when the utterance now being heard started
+        self._cancel = threading.Event()  # stops the model and marks the current turn as void
+        self._closed = False
+        self._thread = threading.Thread(target=self._loop, name="agent", daemon=True)
+        self._thread.start()
+
+    # input from the user ----------------------------------------------------
+
+    @property
+    def state(self) -> str:
+        return self._state
+
+    def submit(self, text: str, began: float | None = None) -> Task | None:
+        """A finished utterance or typed line. `began` is when the user started saying it."""
+        text = text.strip()
+        if not text:
+            return self._resume_if("listening")
+        with self._cv:
+            word = speech.control(text)
+            if self._state == "confirming" or (self._state == "paused" and self._pause_why == "confirm"):
+                answer = speech.yes_no(text)
+                if word != "stop":
+                    if answer is None and word in ("wait", "resume"):
+                        self._state = "confirming"  # not an answer; keep waiting for one
+                        self._cv.notify_all()
+                        return self.task
+                    if answer and began is not None and began < self._asked_at:
+                        self.log("that was said before the question, so it is not an answer. Yes or no?")
+                        self._state = "confirming"
+                        self._cv.notify_all()
+                        return self.task
+                    self._answer = bool(answer)
+                    if answer is not None:
+                        self._state = "confirming"
+                        self._cv.notify_all()
+                        return self.task
+                    # Anything else declines the step and is treated as a new instruction below.
+            if word == "stop":
+                self._finish_locked("stopped", "Stopped.")
+                return None
+            if word == "wait":
+                self._interrupt("wait")
+                return self.task
+            if self.task is None:
+                if word == "resume" or speech.only_an_answer(text):
+                    self.log("nothing is waiting for an answer")
+                    self.target.hud("idle", "")
+                    return None
+                self.task = Task(text)
+            elif word != "resume":
+                self.task.added.append(text)
+                if did := claims.by_user(text):
+                    self.task.record.count(did)
+                else:
+                    self.task.record.forget(claims.owed([text]))  # "send it again" needs a new one
+                self.task.since = 0
+                self.task.counts.clear()
+                self._cancel.set()  # queued steps were planned for the old request
+                self.target.halt("steer")
+            elif self._state == "paused" and self._pause_why == "question":  # "go ahead" is the answer
+                self.task.added.append(text)
+                self.task.since = 0
+            if self._pause_why == "takeover":  # the user may have done it
+                self.task.record.maybe |= self.task.missing
+            self.task.left_out.clear()
+            self.task.drops = 0
+            self._state = "running"
+            self._cv.notify_all()
+            return self.task
+
+    def handle(self, ev: Event) -> None:
+        """Events from the target or the microphone."""
+        if ev.kind == "ptt":
+            if ev.data.get("down"):
+                self._began = time.monotonic()
+                self._interrupt("listening")
+                self.target.hud("listening", "Listening…")
+        elif ev.kind == "partial":
+            text = ev.data.get("text", "")
+            self._began = self._began or time.monotonic()
+            self._deadline = time.monotonic() + self.confirm_timeout  # an answer may be on its way
+            self.target.hud("listening", text)
+            if speech.partial_is_stop(text):
+                self._interrupt("listening")
+        elif ev.kind == "final":
+            quick = ev.data.get("text", "")
+            began, self._began = self._began, None
+            if began is None and "ms" in ev.data:
+                began = time.monotonic() - ev.data["ms"] / 1000
+            if quick.strip() and self._state == "running":
+                self._interrupt("listening")  # hands-free: hold still while working out what was said
+            text = self.ears.best(quick, base64.b64decode(ev.data.get("pcm", "")))
+            if text:
+                self.log(f"you: {text}")
+            self.submit(text, began)
+            if not text and self._state == "idle":
+                self.target.hud("idle", "")
+        elif ev.kind == "takeover":
+            self._interrupt("takeover")
+            if self._state == "paused":
+                self.log("paused: you have control. Say or type 'continue', or give a new instruction.")
+                self.target.hud("idle", "You have control. Say “continue” to resume.")
+        elif ev.kind == "stop":
+            with self._cv:
+                if ev.data.get("why") == "helper_exited":
+                    self.log("The helper app has quit, so I can no longer hear or act. Restart voice-cua.")
+                    self._finish_locked("failed", "The helper app has quit.")
+                else:
+                    self._finish_locked("stopped", "Stopped.")
+        elif ev.kind == "error":
+            self.log(f"helper error: {ev.data}")
+
+    def close(self) -> None:
+        with self._cv:
+            self._closed = True
+            self._finish_locked("stopped", "Closed.")
+            self._cv.notify_all()
+        self._thread.join(timeout=10)
+
+    # state changes ----------------------------------------------------------
+
+    def _interrupt(self, why: str) -> None:
+        with self._cv:
+            if self.task is None:
+                return
+            confirming = self._state == "confirming" or self._pause_why == "confirm"
+            self._cancel.set()
+            self.target.halt(why)
+            if confirming:
+                self._answer = self._answer and None  # a yes that was not used yet no longer counts
+                # Nothing moves while a question is open, so only listening changes anything.
+                self._state, self._pause_why = "paused" if why == "listening" else "confirming", "confirm"
+            elif not (self._state == "paused" and why == "listening"):  # keep the reason that needs an answer
+                self._state, self._pause_why = "paused", why
+            self._cv.notify_all()
+
+    def _resume_if(self, why: str) -> Task | None:
+        """An empty utterance undoes the pause that listening caused, and nothing else."""
+        with self._cv:
+            if self._state == "paused" and self._pause_why == why:
+                self._state = "running"
+            elif self._state == "paused" and self._pause_why == "confirm":
+                self._state = "confirming"
+            self._cv.notify_all()
+            return self.task
+
+    def _finish_locked(self, outcome: str, text: str) -> None:
+        self._cancel.set()
+        self.target.halt(outcome)
+        task, self.task = self.task, None
+        self._state, self._pause_why = "idle", ""
+        if task:
+            task.outcome, task.result = outcome, text
+            self.log(f"{outcome}: {text}")
+            self.target.hud("done" if outcome == "done" else "error" if outcome == "failed" else "idle", text)
+            task.finished.set()
+        self._cv.notify_all()
+
+    # worker -----------------------------------------------------------------
+
+    def _loop(self) -> None:
+        while True:
+            with self._cv:
+                self._cv.wait_for(lambda: self._closed or (self.task and self._state == "running"))
+                if self._closed:
+                    return
+                task = self.task
+                self._cancel.clear()
+                self._pause_why = ""
+                try:
+                    self.target.arm()
+                except Exception as e:  # noqa: BLE001
+                    self._finish_locked("failed", f"Cannot take control: {e}")
+                    continue
+            try:
+                while self.task is task and self._state == "running" and not self._cancel.is_set():
+                    self._turn(task)
+            except Stopped:
+                # The reason arrives as an event. If none does, pause rather than fight for control.
+                with self._cv:
+                    if not self._cv.wait_for(lambda: self._cancel.is_set() or self._closed, timeout=0.5):
+                        self._interrupt("takeover")
+            except Exception as e:  # noqa: BLE001
+                with self._cv:
+                    if self.task is task and not self._cancel.is_set():
+                        self._finish_locked("failed", f"{type(e).__name__}: {e}")
+
+    def _check(self) -> None:
+        if self._cancel.is_set():
+            raise Stopped("interrupted")
+
+    def _settle(self, limit: float = 1.5) -> Observation:
+        """The screen once two looks in a row agree, or the latest look when time runs out."""
+        end = time.monotonic() + limit
+        obs = self.target.observe()
+        while time.monotonic() < end:
+            time.sleep(0.08)
+            self._check()
+            new = self.target.observe()
+            if new.signature() == obs.signature():
+                return new
+            obs = new
+        return obs
+
+    def _turn(self, task: Task) -> None:
+        if task.turns >= self.max_turns:
+            with self._cv:
+                self._check()
+                self._finish_locked("failed", f"Gave up after {task.turns} turns.")
+            return
+        task.turns += 1
+        obs = self._settle()
+        self._check()
+        shown = pick_elements(obs)
+        now = obs.signature()
+        ids = [i for i, e in enumerate(shown, 1) if e.interactive and e.enabled and not e.secure
+               and task.useless.get(_key(e)) != now]
+        editable = [i for i in ids if shown[i - 1].editable and ("fill", _key(shown[i - 1])) not in task.left_out]
+        ids = [i for i in ids if ("press", _key(shown[i - 1])) not in task.left_out]
+        # Greedy decoding repeats itself, so what just did nothing is taken off the menu until something changes.
+        limits = {"wait": 1, "key": 2, "open_url": 2, "open_app": 2, "menu": 3, "type": 2}
+        allowed = tuple(a for a in self.target.actions if task.dead_kinds.get(a, 0) < limits.get(a, 99))
+        if obs.more_above is False and obs.more_below is False:
+            allowed = tuple(a for a in allowed if a != "scroll")
+        focus = obs.focused
+        readable = any(e.interactive for e in shown)
+        # Typing needs somewhere to go: a field, or something unlisted such as a terminal or a drawing.
+        if not (focus and (focus.editable or not focus.pressable)) and (editable or obs.complete and readable):
+            allowed = tuple(a for a in allowed if a != "type")
+        if task.effects == 0 or task.last_useless:  # there is nothing to wait for
+            allowed = tuple(a for a in allowed if a != "wait")
+        # Pointing at a screenshot is for things the list cannot name, or when the list has not helped.
+        drawn = not obs.complete or any(e.role in ("picture", "image") for e in obs.elements)
+        look = task.dead_kinds.get("look", 0) < 2 and (drawn or not readable or bool(task.dead_kinds))
+        if obs.more_below and sum(task.dead_kinds.values()) >= 2:
+            # Nothing visible helped, and there is more to see: look further instead of guessing.
+            ids, editable, allowed, look = [], [], ("scroll",), False
+        prompt = self._prompt(task, obs, shown)
+        # With nothing readable, or a web page that is not readable yet, let the model see the screen.
+        blind = not any(e.interactive for e in shown) or (not obs.complete and len(shown) < 40)
+        image = None
+        if blind:
+            try:
+                image = self.target.shot().image
+            except ActionError:  # for example an app with no window; the list still says what is running
+                look = False
+        if not any(e.interactive for e in shown) and look and not obs.secure_input:
+            # Only pointing at something in the picture makes sense here, not typing at nothing.
+            allowed = tuple(a for a in allowed if a in ("scroll", "open_app", "open_url", "menu"))
+        self.target.hud("thinking", task.words[-90:])
+        t0 = time.monotonic()
+        try:
+            # One step that is not called for may just be a wrong idea; several in a row mean nothing is left to do.
+            tries = 3 if _PARTS.search(task.words) else 2
+            closing = len(task.left_out) >= tries or task.drops >= MAX_DROPS
+            rules = closing_schema() if closing else schema(ids, editable, allowed, look, task.may_ask)
+            out = self.model.decide(self.system, prompt, rules, image=image, cancel=self._cancel)
+        except ValueError:  # the reply ran past the length limit
+            task.rejected += 1
+            if task.rejected > 3:
+                raise
+            task.history.append("gave a reply that was too long")
+            return
+        took = time.monotonic() - t0
+        task.model_s += took
+        self._check()
+        self._write_trace(task, prompt, out, took)
+        if "done" in out:
+            problem = self._doubt(task, obs, prompt, out)
+            if problem:
+                task.rejected += 1
+                if task.rejected > 3:  # better an honest failure than a false "done"
+                    with self._cv:
+                        self._check()
+                        self._finish_locked("failed", self._unsure_of(task))
+                    return
+                task.history.append(f"{_CLAIMED} {problem}")
+                task.left_out.clear()  # it may take another step after all
+                task.drops = 0
+                return
+            with self._cv:
+                self._check()  # a new instruction may have arrived while the model was finishing
+                self._finish_locked("done", out["done"] + self._footnote(task, closing))
+        elif "ask" in out and out["ask"].strip() == EXAMPLES[2] and task.rejected < 3:
+            task.rejected += 1
+            task.may_ask = False  # until a step has been tried
+            task.history.append("asked the example question, which nobody can answer")
+        elif "ask" in out:
+            self._ask(task, out["ask"])
+        elif "look" in out:
+            self._look(task, obs, out)
+        else:
+            self._steps(task, obs, shown, trim(out["steps"]))
+
+    def _doubt(self, task: Task, obs: Observation, prompt: str, out: dict) -> str | None:
+        """Why a claim to be finished is not believable. Small models say "done" too easily."""
+        if out["done"].strip() == EXAMPLES[0]:
+            return "that was the example text, not a report. Say what happened here"
+        want = claims.owed([task.request, *task.added])
+        if task.record.maybe:
+            task.record.count(claims.shown(task.record.maybe, obs))
+        if (missing := task.record.missing(want)) and not claims.says_no(task.words, out["done"]):
+            verbs = " or ".join(claims.verb(k) for k in sorted(missing))
+            if task.record.maybe & missing:
+                return f"it is not clear whether it was {verbs}. Look for that on screen, and do not press it again"
+            if task.record.opened & missing:
+                return f"it was not {verbs} yet. Finish what is on screen"
+            return f"it was not {verbs} yet. Press the button that does it"
+        if (short := task.record.short(want)) and not task.counted:
+            task.counted = True
+            k, (n, m) = next(iter(short.items()))
+            return f"only {n} of {m} was {claims.verb(k)}. If the rest is still to do, do it now"
+        barred = set().union(*(claims.barred(t) for t in [task.request, *task.added])) - set(task.record.taken)
+        if verb := claims.boasts(out["done"], barred):
+            return f"nothing was {verb}, as the user wanted. Say what was done instead"
+        if not task.effects and not task.rejected and not _QUESTION.search(task.words):
+            return "no step has been taken yet. Do what was asked, unless the screen shows that it is already so"
+        seen = "\n".join(line for line in prompt.split("\n") if _CLAIMED not in line)  # a claim is not evidence
+        if numbers := unsupported_numbers(out["done"], seen):  # never report an invented figure
+            return f"{', '.join(numbers)} is not on screen. Find the real answer, scrolling if needed"
+        asked = _QUESTION.search(task.words)  # an answer can be on screen whatever the last step did
+        if task.last_useless and not asked and (task.last_kind not in ("key", "link") or not task.effects):
+            return "the last action changed nothing. Try another way, such as scrolling to find the right control"
+        return None
+
+    def _footnote(self, task: Task, closing: bool) -> str:
+        notes = [f"I left out: {task.skipped}"] if closing else []
+        for k, (n, m) in task.record.short(claims.owed([task.request, *task.added])).items():
+            notes.append(f"I only saw {n} of {m} being {claims.verb(k)}")
+        return f" ({'. '.join(notes)}.)" if notes else ""
+
+    def _unsure_of(self, task: Task) -> str:
+        if verbs := " or ".join(claims.verb(k) for k in sorted(task.missing)):
+            if task.record.maybe & task.missing:
+                return f"I tried, but could not confirm that it was {verbs}. Please check before trying again."
+            return f"I could not confirm that it was {verbs}. Please check it."
+        return "I could not confirm that this is finished. Please check it."
+
+    def _prompt(self, task: Task, obs: Observation, shown: list[Element]) -> str:
+        return "\n".join([*self._so_far(task, obs), "Elements now on screen:", render(obs, shown)])
+
+    def _so_far(self, task: Task, obs: Observation) -> list[str]:
+        lines = [f"Request: {task.request}"]
+        lines += [f"The user then added: {a}" for a in task.added]
+        where = f"App: {obs.app} | Window: {obs.window}" + (f" | URL: {obs.url[:120]}" if obs.url else "")
+        apps = self.target.apps()
+        lines += [where] + ([f"Running apps: {', '.join(apps[:25])}"] if apps else [])
+        happened = [h for h in task.history if _LEFT_OUT not in h]  # or the report would claim those too
+        history = happened[-10:]
+        first = len(happened) - len(history) + 1
+        return lines + ["Done so far:"] + ([f"{first + i}. {h}" for i, h in enumerate(history)] or ["nothing yet"])
+
+    def _leaves_out(self, task: Task, obs: Observation, step: dict, e: Element | None, what: str) -> bool:
+        """Whether the request is already met and this step goes beyond it. Small models rarely notice that they are
+        done, but they can tell whether one given step was asked for."""
+        if not task.since or step["do"] in ("wait", "scroll"):
+            return False
+        if safety.only_asks("" if task.added else task.request):  # finding an answer takes looking around
+            return False
+        if claims.serves(task.missing, step, e):
+            return False
+        # A control that the user named and that was not used yet, such as "Email notifications", is called for.
+        if (e is not None and e.role != "link" and len(e.label) > 2 and e.label.lower() in task.words.lower()
+                and not any(f'"{e.label}"' in h and _LEFT_OUT not in h for h in task.history)):
+            return False
+        risk = _risk(task, step, e, obs, None)
+        if risk and not task.agreed and safety.asked_for(risk, task.words):  # the user decides about this one
+            return False
+        ask = "\n".join([*self._so_far(task, obs), "", NEEDED.format(what)])
+        t0 = time.monotonic()
+        score = self.model.prefers(self.system, ask, "no", "yes", cancel=self._cancel)
+        task.model_s += time.monotonic() - t0
+        self._check()
+        if self.trace:
+            self._write_trace(task, ask, {"uncalled": round(score, 2)}, time.monotonic() - t0)
+        if score <= (SECOND_IDEA if task.left_out else UNCALLED):
+            task.left_out.clear()
+            task.drops = 0
+            return False
+        task.history.append(what + _LEFT_OUT)
+        self.log(f"  not asked for, so left out: {what}")
+        task.left_out.append(("fill" if step["do"] == "fill" else "press", _key(e)) if e is not None else what)
+        task.skipped, task.drops = what, task.drops + 1
+        return True
+
+    def _steps(self, task: Task, obs: Observation, shown: list[Element], steps: list[dict]) -> None:
+        near = contexts(obs, shown)
+        before = _controls(obs)
+        planned = [(s, shown[s["id"] - 1], near.get(s["id"] - 1, "")) if "id" in s else (s, None, "") for s in steps]
+        for i, (step, e, beside) in enumerate(planned):
+            if i and step["do"] == "type" and steps[i - 1]["do"] == "type":
+                return  # two texts in a row were meant for two fields; look again first
+            if i and e is not None:  # the screen may have moved since the plan was made
+                e = _rematch(e, obs)
+                if e is None or beside and row_text(obs, e) != beside:
+                    task.history.append(f"{describe(step, planned[i][1], beside)} -> skipped, no longer on screen")
+                    return
+            if self._leaves_out(task, obs, step, e, describe(step, e, beside)):
+                return
+            obs = self._act(task, obs, step, e, near=beside)
+            if task.last_useless and step["do"] != "key":
+                return  # the plan assumed an effect that did not happen
+            if task.unsure or " -> skipped" in task.history[-1]:
+                return  # look before doing anything that builds on it
+            if _controls(obs) != before:
+                return  # different controls: plan again with what is there now
+
+    def _look(self, task: Task, obs: Observation, out: dict) -> None:
+        if out["look"].strip() == EXAMPLES[1]:
+            task.dead_kinds["look"] = 2
+            task.history.append("tried to look for the example target -> not part of this request")
+            return
+        if self._leaves_out(task, obs, {"do": "look", "text": out["look"]}, None, f'{out["do"]} "{out["look"]}"'):
+            return
+        try:
+            shot = self.target.shot()
+        except ActionError as err:
+            task.dead_kinds["look"] = task.dead_kinds.get("look", 0) + 1
+            task.history.append(f"look for \"{out['look']}\" -> failed: {err}")
+            return
+        seen = self.target.observe()
+        self._check()
+        point = self.model.ground(shot.image, out["look"], cancel=self._cancel)
+        self._check()
+        step = {"do": out["do"], "text": out["look"]}
+        if point is None:
+            task.dead_kinds["look"] = task.dead_kinds.get("look", 0) + 1
+            task.history.append(f"look for \"{out['look']}\" -> not found in the screenshot")
+            return
+        x, y, w, h = shot.frame
+        x, y = x + point[0] * w, y + point[1] * h
+        now = self.target.observe()  # finding the point took a while; judge what is under it now
+        was, e = seen.at(x, y), now.at(x, y)
+        if _place(seen, was) != _place(now, e):
+            task.dead_kinds["look"] = task.dead_kinds.get("look", 0) + 1
+            task.history.append(f"look for \"{out['look']}\" -> skipped, the screen changed meanwhile")
+            return
+        self._act(task, now, step, e, point=(x, y), before=shot.image)
+
+    def _act(self, task: Task, obs: Observation, step: dict, e: Element | None,
+             point: tuple[float, float] | None = None, near: str = "", before=None) -> Observation:
+        """Check and run one step. Returns the settled screen afterwards."""
+        what = describe(step, e if point is None else None, near)
+        task.unsure, task.may_ask = False, True
+        reason = safety.refuse(step, e, obs) or safety.meddles(step, e, "" if task.added else task.request)
+        if reason:
+            task.history.append(f"{what} -> refused: {reason}")
+            task.last_useless, task.last_kind = True, "refused"
+            task.dead_kinds[step["do"]] = task.dead_kinds.get(step["do"], 0) + 1
+            return self._count(task, step, what, obs)
+        risk = _risk(task, step, e, obs, point)
+        if risk:
+            again = safety.repeats(risk, task.agreed, task.request)
+            question = f"{risk} beside {near}" if near else risk
+            question += f" again, after {task.agreed[-1]}" if again else ""
+            question += " (you did not mention this)" if safety.unasked(risk, task.words) else ""
+            if not self._confirm(task, question, e.frame if e else None):
+                with self._cv:
+                    if self.task is task:
+                        self._finish_locked("declined", f"OK, I did not {risk}" + (" again." if again else "."))
+                raise Stopped("declined")
+            fresh = self._return_to(obs)
+            e, same = _still(obs, fresh, e, point)
+            if not same or safety.refuse(step, e, fresh) or _risk(task, step, e, fresh, point) != risk:
+                task.history.append(f"{what} -> skipped, the screen changed while waiting for the answer")
+                return self._count(task, step, what, fresh)
+            obs = fresh
+        self._check()
+        self.target.hud("acting", what, e.frame if e else None)
+        self.log(f"  {what}")
+        try:
+            unsure = self._run(step, obs, e, point) is True
+        except Stopped:
+            self._cut_short(task, what, risk, step, e)
+            raise
+        except ActionError as err:
+            task.history.append(f"{what} -> failed: {err}")
+            task.last_useless, task.last_kind = True, "failed"
+            task.dead_kinds[step["do"]] = task.dead_kinds.get(step["do"], 0) + 1
+            return self._count(task, step, what, self._settle())
+        if task.first_action_s is None:
+            task.first_action_s = time.monotonic() - task.started
+        try:
+            after = self._settle()
+        except Stopped:
+            self._cut_short(task, what, risk, step, e)
+            raise
+        # A form that refuses to be sent often only moves the focus to the empty field.
+        same = after.signature() == obs.signature() or bool(risk) and claims.focus_only(obs, after)
+        if same and unsure:
+            same, task.unsure = False, True
+            effect = "sent, but the app has not answered yet. Look at the screen and do not repeat it"
+        elif same and before is not None and self._picture_changed(before):
+            same = False
+            effect = "ok, the picture changed"
+        else:
+            effect = _effect(obs, after)
+        task.last_useless = same and step["do"] != "wait"
+        # A link that changes nothing most likely leads to the page that is already open.
+        task.last_kind = "link" if step["do"] == "click" and e is not None and e.role == "link" else step["do"]
+        task.effects += not same
+        task.since += not same
+        if not same:
+            task.record.note(step, e, risk, obs, after, unsure=task.unsure)
+        if not same:
+            task.left_out.clear()
+        if risk and not same and not claims.went_wrong(obs, after):
+            task.agreed.append(risk)
+            effect += ". The user agreed to this step and it worked, so do not start it over"
+        if same:
+            kind = "look" if point is not None else step["do"]
+            task.dead_kinds[kind] = task.dead_kinds.get(kind, 0) + 1
+        else:
+            task.dead_kinds.clear()
+        if task.last_useless and e is not None and point is None:
+            task.useless[_key(e)] = after.signature()
+        task.history.append(f"{what} -> {effect}")
+        return self._count(task, step, what, after)
+
+    def _cut_short(self, task: Task, what: str, risk: str | None, step: dict, e: Element | None) -> None:
+        """The user interrupted during or just after a step. It may have happened, so it must not be forgotten."""
+        task.history.append(f"{what} -> interrupted, but it may have happened. Check the screen before repeating it")
+        task.effects += 1
+        task.last_useless = False
+        task.record.maybe |= {k for k in task.missing if claims.serves({k}, step, e)}
+        if risk:
+            task.agreed.append(risk)
+
+    def _return_to(self, obs: Observation) -> Observation:
+        """Typing "yes" in a terminal brings the terminal to the front. Go back to the app that was asked about."""
+        fresh = self._settle()
+        if (fresh.app, fresh.bundle) != (obs.app, obs.bundle):
+            try:
+                self.target.open_app(obs.app)
+            except ActionError:
+                return fresh
+            fresh = self._settle()
+        return fresh
+
+    def _picture_changed(self, before) -> bool:
+        try:
+            return _pixels_differ(before, self.target.shot().image)
+        except ActionError:
+            return False
+
+    def _count(self, task: Task, step: dict, what: str, obs: Observation) -> Observation:
+        """Stop the model from going round in circles."""
+        same_screen, anywhere = (what, obs.signature()), (what,)
+        for key in (same_screen, anywhere):
+            task.counts[key] = task.counts.get(key, 0) + 1
+        limits = (4, 12) if step["do"] in REPEATABLE else (2, 4)
+        if task.counts[same_screen] > limits[0] or task.counts[anywhere] > limits[1]:
+            self._ask(task, f"I keep trying to {what} and it is not getting further. What should I do?")
+        return obs
+
+    def _run(self, step: dict, obs: Observation, e: Element | None, point) -> bool | None:
+        """True when the app did not say whether the step worked."""
+        t, do, text = self.target, step["do"], step.get("text", "")
+        if do in ("click", "double_click", "right_click"):
+            button, count = ("right", 1) if do == "right_click" else ("left", 2 if do == "double_click" else 1)
+            if point is not None:
+                t.click(*point, button=button, count=count)
+            elif do == "click" and e.pressable:
+                return t.press(obs, e)
+            else:
+                t.click(*e.center, button=button, count=count)
+        elif do == "fill":
+            t.set_text(obs, e, text)
+        elif do == "type":
+            t.type(text)
+        elif do == "key":
+            t.key(safety.normalize_combo(text))
+        elif do == "scroll":
+            t.scroll(text)
+        elif do == "open_app":
+            t.open_app(text)
+        elif do == "open_url":
+            t.open_url(text)
+        elif do == "menu":
+            return t.menu([p.strip() for p in text.split(">") if p.strip()])
+        elif do == "wait":
+            if self._cancel.wait(1.0):
+                raise Stopped("interrupted")
+        return None
+
+    def _confirm(self, task: Task, risk: str, highlight) -> bool:
+        with self._cv:
+            self._check()
+            self._answer, self._state = None, "confirming"
+            self.target.halt("confirm")  # nothing may move while we wait
+            self.log(f"confirm: {risk}? Say or type yes or no.")
+            self.target.hud("confirm", f"{risk}? Say “yes” or “no”.", highlight)
+            self._asked_at = time.monotonic()
+            self._deadline = self._asked_at + self.confirm_timeout
+            while self.task is task and self._answer is None and not self._closed:
+                if self._state == "paused":  # the user is speaking; time runs again afterwards
+                    self._cv.wait()
+                    self._deadline = time.monotonic() + self.confirm_timeout
+                elif not self._cv.wait(timeout=max(0, self._deadline - time.monotonic())) \
+                        and time.monotonic() >= self._deadline and self._answer is None:
+                    self._answer = False
+                    self.log("no answer, so I will not do it")
+            if self.task is not task or self._closed:
+                raise Stopped("task ended")
+            answer = bool(self._answer)
+            if task.added and self._state == "running" and self._cancel.is_set() and not answer:
+                raise Stopped("redirected")
+            self._state, self._pause_why = "running", ""
+            self._cancel.clear()
+            self.target.arm()
+            return answer
+
+    def _ask(self, task: Task, question: str) -> None:
+        with self._cv:
+            self._check()
+            task.history.append(f"asked the user: {question}")
+            self.log(f"question: {question}")
+            self._interrupt("question")
+            self.target.hud("confirm", question)
+        raise Stopped("waiting for the user")
+
+    def _write_trace(self, task: Task, prompt: str, out: dict, took: float) -> None:
+        if self.trace:
+            with self.trace.open("a") as f:
+                f.write(json.dumps({"turn": task.turns, "s": round(took, 2), "prompt": prompt, "out": out}) + "\n")
+
+
+def _pixels_differ(a, b) -> bool:
+    """Whether two screenshots differ in more than noise. Catches changes that no element reports."""
+    from PIL import ImageChops
+
+    small = [i.convert("L").resize((320, 200)) for i in (a, b)]
+    return sum(ImageChops.difference(*small).histogram()[24:]) > 12
+
+
+def _key(e: Element) -> tuple:
+    return e.role, e.label, round(e.frame[0]), round(e.frame[1])
+
+
+def _name(e: Element) -> str:
+    """The label without its numbers, so that "Cart (1)" is still the button that said "Cart (0)"."""
+    return re.sub(r"\d+", "#", e.label)
+
+
+def _place(obs: Observation, e: Element | None) -> tuple:
+    """Where a point is, ignoring numbers, so that a running clock in the title does not count as a change."""
+    return obs.app, re.sub(r"\d+", "#", obs.window), e and (e.role, _name(e), round(e.frame[0]), round(e.frame[1]))
+
+
+def _controls(obs: Observation) -> set[tuple[str, str]]:
+    return {(e.role, _name(e)) for e in obs.elements if e.interactive and e.enabled}
+
+
+def _risk(task: Task, step: dict, e: Element | None, obs: Observation, point) -> str | None:
+    risk = safety.needs_confirmation(step, e, obs, task.words)
+    if risk is None and point is not None:
+        risk = safety.needs_confirmation({**step, "do": "look"}, None, obs, task.words)
+    return risk
+
+
+def _still(old: Observation, new: Observation, e: Element | None, point) -> tuple[Element | None, bool]:
+    """The element in the new screen, and whether a yes given for the old screen still means the same thing."""
+    if (new.app, new.bundle) != (old.app, old.bundle):
+        return e, False
+    if point is not None:
+        return e, new.signature() == old.signature()
+    if e is not None:
+        found = _rematch(e, new)
+        if found is None or found.label != e.label:  # exactly: "Pay $40" is not "Pay $4000"
+            return e, False
+        return found, row_text(new, found) == row_text(old, e)
+    focus = [(o.focused.role, o.focused.label) if o.focused else None for o in (old, new)]
+    return None, new.window == old.window and focus[0] == focus[1]
+
+
+def _rematch(e: Element, obs: Observation) -> Element | None:
+    """The same element in a newer look at the screen: same role and label, closest position."""
+    name = _name(e)
+    same = [n for n in obs.elements if n.role == e.role and _name(n) == name and n.enabled and n.interactive]
+    if not e.label:  # position is all that identifies it
+        same = [n for n in same if abs(n.frame[0] - e.frame[0]) < 4 and abs(n.frame[1] - e.frame[1]) < 4]
+    return min(same, key=lambda n: abs(n.frame[0] - e.frame[0]) + abs(n.frame[1] - e.frame[1]), default=None)
+
+
+def _effect(before: Observation, after: Observation) -> str:
+    """What visibly changed, in a few words the model can use."""
+    if after.signature() == before.signature():
+        return "nothing visible changed"
+    if after.app != before.app:
+        return f"now in {after.app}"
+    if after.url != before.url or after.window != before.window:
+        return f'now at "{after.window[:60]}"'
+    def parts(o: Observation) -> dict[tuple, Element]:
+        return {(e.role, e.label, e.value): e for e in o.elements if e.label or e.value}
+
+    old, now = parts(before), parts(after)
+    names = {(e.role, e.label) for e in after.elements}
+    new = [e for k, e in now.items() if k not in old]
+    gone = [e for k, e in old.items() if k not in now and (e.role, e.label) not in names]
+    said = []
+    if new:
+        said.append("now on screen: " + "; ".join((e.label or e.role)[:40] + (f" = {e.value[:40]}" if e.value else "")
+                                                  for e in new[:3]))
+    if gone and len(gone) < 12:  # more than that is a different page, not a removal
+        said.append("no longer on screen: " + "; ".join((e.label or e.value)[:40] for e in gone[:3]))
+    if said:
+        return "ok, " + ", ".join(said)
+    return "ok"

@@ -1,0 +1,32 @@
+<!doctype html><html lang=en><meta charset=utf-8><title>Fernhill Library</title><style>:root{--h:#e9f0f7}*{box-sizing:border-box}body{font:15px/1.45 system-ui;margin:0;color:#222}header{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;padding:12px 24px;border-bottom:1px solid #ddd;background:var(--h)}header strong{font-size:20px;margin-right:12px}main{display:flex;gap:28px;padding:18px 24px;max-width:1200px}main>section{flex:1;min-width:0}aside{width:250px;flex:none}aside li{margin:6px 0}h1{font-size:24px;margin:4px 0 12px}h2{font-size:18px;margin:16px 0 6px}.row{border-bottom:1px solid #e4e4e4;padding:10px 0}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}.card{border:1px solid #ddd;border-radius:6px;padding:12px}button,input,select{font:inherit;padding:5px 10px;margin:3px 4px 3px 0}button[role=switch][aria-checked=true]{background:#1a7f4b;color:#fff}small{color:#666}footer{padding:14px 24px;border-top:1px solid #ddd}footer a{margin-right:16px}#toast{padding:8px 24px;background:#e8f4ec}#toast:empty{display:none}</style>
+<div id=toast role=status></div><div id=app></div><script>
+const INIT={due:{fire:"4 January",bread:"4 January",maps:"11 January",night:"18 January"},holds:[]};
+const K={fire:['Fire Mountains: Living with Volcanoes','R. Castellan'],bread:['The Patient Loaf','Odile Marsh'],maps:['A Short History of Maps','T. Brandvold'],night:['Night Trains','Sefa Aluko']};
+const N={otters:['The Year of the Otter','Hanne Roe'],salt:['Salt Roads','P. Demir'],glass:['Glass Towns','Ike Lowell'],moths:['Common Moths','V. Sandoval']};
+const E={clay:['Clay for beginners','Pottery workshop, Saturday 9 January','Make a pinch pot and a small bowl. The workshop is led by Ines Falkner, who has a studio on Mill Lane. All materials are included.'],code:['Code club','Every Wednesday, ages 9 to 13','Run by volunteers. Bring a laptop if you have one.'],poems:['Open mic poetry','Friday 15 January','Hosted by Marcus Teale. Sign up at the door.'],seeds:['Seed swap','Sunday 24 January','Bring labelled packets. Hosted by the allotment society.']};
+const on=(a,k)=>{if(a==='renew'){S.due[k]='25 January';return 'Renewed until 25 January. '+L('v=loans','Renew another item')}if(a==='renewall'){for(const x in S.due)S.due[x]='25 January';return 'All items renewed.'}if(a==='hold'){S.holds.push(k);return 'Reserved. We will write to you when it is ready.'}if(a==='signup')return 'You have a place.'};
+function page(){
+const v=P.get('v'),e=P.get('e'),b=P.get('b');
+const top=`<header><strong>Fernhill Library</strong><nav>${L('','Home')} &nbsp; ${L('v=catalogue','Catalogue')} &nbsp; ${L('v=events','What\'s on')} &nbsp; ${L('v=hours','Opening hours')} &nbsp; ${L('v=rooms','Study rooms')}</nav><form><input type=search name=q aria-label="Search the catalogue" placeholder="Title, author or subject"><button>Search</button></form></header>`;
+const side=`<aside><h2>Your account</h2><p>Card ending 0382</p><ul><li>${L('v=loans','Items out on your card (4)')}<li>${L('v=holds','Reservations')}<li>${L('v=fines','Charges')}<li>${L('v=history','Reading history')}<li>${L('v=details','Your details')}</ul></aside>`;
+let m;
+if(E[e]){const o=Object.keys(E),n=o[(o.indexOf(e)+1)%4];m=`<h1>${E[e][0]}</h1><p><b>${E[e][1]}</b></p><p>${E[e][2]}</p><p>${B('signup:'+e,'Reserve a place')} ${B('calendar:'+e,'Add to calendar')}</p><p>Next event: ${L('e='+n,E[n][0])}</p><p>${L('v=events','All events')}</p>`}
+else if(N[b])m=`<h1>${N[b][0]}</h1><p>by ${N[b][1]}</p><p>2 copies available on the first floor.</p>${B('hold:'+b,'Reserve this book')}<p>${L('b='+Object.keys(N).find(x=>x!==b),'You may also like')}</p>`;
+else if(v==='loans')m=`<h1>Items out on your card</h1>${B('renewall','Renew all')}${Object.keys(K).map(x=>`<div class=row><b>${K[x][0]}</b> by ${K[x][1]}<br><small>Due ${S.due[x]}</small> ${B('renew:'+x,'Renew',`aria-label="Renew ${K[x][0]}"`+(S.due[x][0]+S.due[x][1]==='25'?' disabled':''))}</div>`).join('')}<p>${L('v=history','See what you borrowed before')}</p>`;
+else if(v||P.has('q'))m=`<h1>${{catalogue:'Catalogue',events:'What\'s on',hours:'Opening hours',rooms:'Study rooms',holds:'Reservations',fines:'Charges',history:'Reading history',details:'Your details',giving:'Support the library'}[v]||'Search results'}</h1>${v==='events'?Object.keys(E).map(x=>`<p>${L('e='+x,E[x][0])}<br>${E[x][1]}</p>`).join(''):v==='hours'?'<p>Monday to Friday 9 to 7, Saturday 10 to 4.</p>':'<p>Nothing to show.</p>'}`;
+else m=`<h1>Welcome back, Tomas</h1><h2>New on the shelves</h2><div class=grid>${Object.keys(N).map(x=>`<div class=card>${L('b='+x,N[x][0])}<br><small>${N[x][1]}</small><br>${B('hold:'+x,'Reserve',`aria-label="Reserve ${N[x][0]}"`)}</div>`).join('')}</div><h2>Coming up</h2>${Object.keys(E).map(x=>`<div class=row>${L('e='+x,E[x][0])}<br><small>${E[x][1]}</small></div>`).join('')}`;
+return top+`<main><section>${m}</section>${side}</main><footer>${L('v=giving','Support the library')}${L('v=details','Contact')}</footer>`}
+const FILE=location.pathname.split('/').pop(),P=new URLSearchParams(location.search),kind=performance.getEntriesByType('navigation')[0].type;
+const fresh=kind==='navigate'&&!document.referrer&&!location.search;
+const T=fresh?{log:[],s:{}}:JSON.parse(sessionStorage.sd||'{"log":[],"s":{}}');
+window.log=T.log;window.S=T.s[FILE]||=INIT;
+const keep=()=>{sessionStorage.sd=JSON.stringify(T)},act=x=>{log.push(x);keep()};
+if(!fresh)act('open:'+FILE+location.search);keep();
+addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
+const L=(q,t)=>`<a href="${FILE}${q?'?'+q:''}">${t}</a>`,B=(a,t,x='')=>`<button type=button data-a="${a}" ${x}>${t}</button>`;
+const draw=()=>{document.getElementById('app').innerHTML=page()};
+const toast=t=>{document.getElementById('toast').innerHTML=t};
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;act(b.dataset.a);const t=on(...b.dataset.a.split(':'));keep();draw();toast(t||'Done.')});
+document.addEventListener('input',e=>{const f=e.target;if(f.tagName==='SELECT')return;const k='type:'+f.name+'=';if(log.at(-1)?.startsWith(k))log.pop();act(k+f.value)});
+document.addEventListener('change',e=>{const f=e.target;if(f.tagName!=='SELECT')return;act(f.name+'='+f.value);S[f.name]=f.value;keep();draw()});
+draw();</script></html>

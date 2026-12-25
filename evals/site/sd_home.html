@@ -1,0 +1,27 @@
+<!doctype html><html lang=en><meta charset=utf-8><title>Hearth - 12 Alder Row</title><style>:root{--h:#eef3ee}*{box-sizing:border-box}body{font:15px/1.45 system-ui;margin:0;color:#222}header{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;padding:12px 24px;border-bottom:1px solid #ddd;background:var(--h)}header strong{font-size:20px;margin-right:12px}main{display:flex;gap:28px;padding:18px 24px;max-width:1200px}main>section{flex:1;min-width:0}aside{width:250px;flex:none}aside li{margin:6px 0}h1{font-size:24px;margin:4px 0 12px}h2{font-size:18px;margin:16px 0 6px}.row{border-bottom:1px solid #e4e4e4;padding:10px 0}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}.card{border:1px solid #ddd;border-radius:6px;padding:12px}button,input,select{font:inherit;padding:5px 10px;margin:3px 4px 3px 0}button[role=switch][aria-checked=true]{background:#1a7f4b;color:#fff}small{color:#666}footer{padding:14px 24px;border-top:1px solid #ddd}footer a{margin-right:16px}#toast{padding:8px 24px;background:#e8f4ec}#toast:empty{display:none}</style>
+<div id=toast role=status></div><div id=app></div><script>
+const INIT={sw:{"Porch light":true,"Hall light":true,"Kitchen lights":true,"Garden lights":false,"Bedroom lamp":false,"Living room speaker":true,"Robot vacuum":false,"Night mode":false,"Away mode":false},temp_living:"21",temp_bedroom:"17",temp_bathroom:"22"};
+const on=(a,k)=>{if(a==='switch'){S.sw[k]=!S.sw[k];return `${k} is ${S.sw[k]?'on':'off'}. `+B('schedule:'+k,'Make this a schedule')}if(a==='alloff'){for(const x in S.sw)if(/light|lamp/.test(x))S.sw[x]=false;return 'All lights are off.'}if(a==='scene')return 'Scene started.';if(a==='boost')return 'Heating boosted for one hour.'};
+const W=k=>`<div class=row>${k} ${`<button type=button role=switch aria-checked=${S.sw[k]} aria-label="${k}" data-a="switch:${k}">${S.sw[k]?'On':'Off'}</button>`}</div>`;
+const D=(n,t)=>`<div class=row><label>${t} <select name=${n}>${Array.from({length:12},(_,i)=>`<option value=${i+14} ${S[n]==i+14?'selected':''}>${i+14} degrees</option>`).join('')}</select></label></div>`;
+function page(){
+const v=P.get('v');
+const top=`<header><strong>Hearth</strong><nav>${L('','Overview')} &nbsp; ${L('v=rooms','Rooms')} &nbsp; ${L('v=schedules','Schedules')} &nbsp; ${L('v=energy','Energy')} &nbsp; ${L('v=cameras','Cameras')} &nbsp; ${L('v=settings','Settings')}</nav></header>`;
+const side=`<aside><h2>Scenes</h2>${['Movie night','Good morning','Dinner'].map(x=>B('scene:'+x,x)).join('<br>')}<h2>Activity</h2><ul><li>Front door locked, 18:02<li>Hall light on, 17:40<li>Porch light on, 16:55</ul>${L('v=activity','All activity')}</aside>`;
+const m=v?`<h1>${v[0].toUpperCase()+v.slice(1)}</h1><p>Nothing needs your attention.</p>${B('new:'+v,'Add new')}<p>${L('','Back to the overview')}</p>`:
+`<h1>12 Alder Row</h1><div class=grid style="grid-template-columns:1fr 1fr"><div class=card><h2>Lights</h2>${['Porch light','Hall light','Kitchen lights','Garden lights','Bedroom lamp'].map(W).join('')}${B('alloff','All lights off')}</div><div class=card><h2>Heating</h2>${D('temp_living','Living room')}${D('temp_bedroom','Bedroom')}${D('temp_bathroom','Bathroom')}${B('boost','Boost for an hour')}<h2>House</h2>${['Night mode','Away mode'].map(W).join('')}</div><div class=card><h2>Devices</h2>${['Living room speaker','Robot vacuum'].map(W).join('')}</div></div>`;
+return top+`<main><section>${m}</section>${side}</main><footer>${L('v=help','Help')}</footer>`}
+const FILE=location.pathname.split('/').pop(),P=new URLSearchParams(location.search),kind=performance.getEntriesByType('navigation')[0].type;
+const fresh=kind==='navigate'&&!document.referrer&&!location.search;
+const T=fresh?{log:[],s:{}}:JSON.parse(sessionStorage.sd||'{"log":[],"s":{}}');
+window.log=T.log;window.S=T.s[FILE]||=INIT;
+const keep=()=>{sessionStorage.sd=JSON.stringify(T)},act=x=>{log.push(x);keep()};
+if(!fresh)act('open:'+FILE+location.search);keep();
+addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
+const L=(q,t)=>`<a href="${FILE}${q?'?'+q:''}">${t}</a>`,B=(a,t,x='')=>`<button type=button data-a="${a}" ${x}>${t}</button>`;
+const draw=()=>{document.getElementById('app').innerHTML=page()};
+const toast=t=>{document.getElementById('toast').innerHTML=t};
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;act(b.dataset.a);const t=on(...b.dataset.a.split(':'));keep();draw();toast(t||'Done.')});
+document.addEventListener('input',e=>{const f=e.target;if(f.tagName==='SELECT')return;const k='type:'+f.name+'=';if(log.at(-1)?.startsWith(k))log.pop();act(k+f.value)});
+document.addEventListener('change',e=>{const f=e.target;if(f.tagName!=='SELECT')return;act(f.name+'='+f.value);S[f.name]=f.value;keep();draw()});
+draw();</script></html>
