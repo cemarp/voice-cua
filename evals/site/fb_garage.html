@@ -1,0 +1,27 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Tillman's Garage</title>
+<style>body{font:17px/1.5 system-ui;margin:0;color:#222}header{background:#f2b824;padding:16px 30px}header strong{font-size:24px;margin-right:30px}header a{color:#222;margin-right:18px}main{max-width:680px;margin:20px auto;padding:0 20px}fieldset{border:1px solid #ccc;border-radius:6px;margin:16px 0}fieldset label{display:inline-block;margin-right:18px}label.f{display:block;margin:16px 0}select,button{font:inherit;padding:8px 12px}button{background:#222;color:#fff;border:0;border-radius:4px}.visit{border-left:5px solid #f2b824;padding:8px 14px;background:#fdf6e0}.err{color:#b00020;font-weight:600}table{width:100%;border-collapse:collapse}td,th{padding:8px;text-align:left;border-bottom:1px solid #ddd}</style>
+<header><strong>Tillman's Garage</strong><a href="#book">Book a visit</a><a href="#history">Past work</a><a href="#reminders">Reminders</a></header><main id="main"></main>
+<script>
+let visits=[];                                    // confirmed visits
+let prefs={by:'Email',ahead:'1 week before'};     // saved reminder preferences
+let D={car:'',work:'',day:'',time:''};            // booking form
+let P={...prefs};                                 // reminder form
+let log=[];                                       // every booking and saved change, in order
+let err='',msg='';
+const pick=(n,t,o,v)=>`<label class="f">${t}<br><select name="${n}">${o.map(x=>`<option value="${x}" ${x===v?'selected':''}>${x||'Please choose'}</option>`).join('')}</select></label>`;
+const radios=(n,t,o,v)=>`<fieldset><legend>${t}</legend>${o.map(x=>`<label><input type="radio" name="${n}" value="${x}" ${x===v?'checked':''}> ${x}</label>`).join('')}</fieldset>`;
+const PAGES={
+book:()=>`<h1>Book a visit</h1>${visits.length?`<h2>Your upcoming visits</h2>${visits.map(v=>`<p class="visit">${v.work} for the ${v.car}, ${v.day}, ${v.time.toLowerCase()}</p>`).join('')}`:''}<form id="booking">${pick('car','Which vehicle?',['','Ford Fiesta','Volkswagen Caddy'],D.car)}${pick('work','What does it need?',['','Full service','Interim service','MOT test','Tyre change','Brake check'],D.work)}${radios('day','Day',['Monday','Tuesday','Wednesday','Thursday','Friday'],D.day)}${pick('time','Drop-off',['','Morning','Afternoon'],D.time)}<p class="err" role="alert">${err}</p><button>Confirm booking</button></form>`,
+history:()=>`<h1>Past work</h1><table><tr><th>Date</th><th>Vehicle</th><th>Work</th><th>Cost</th></tr><tr><td>12 June</td><td>Ford Fiesta</td><td>MOT test</td><td>£54</td></tr><tr><td>3 March</td><td>Volkswagen Caddy</td><td>Brake pads</td><td>£186</td></tr></table>`,
+reminders:()=>`<h1>Service reminders</h1><form id="prefs">${radios('by','How should we remind you?',['Email','Text message','Letter'],P.by)}${pick('ahead','When?',['3 days before','1 week before','2 weeks before','1 month before'],P.ahead)}<button>Update preferences</button></form>`};
+const view=()=>PAGES[location.hash.slice(1)]?location.hash.slice(1):'book';
+function draw(){document.getElementById('main').innerHTML=(msg?`<p role="status">${msg}</p>`:'')+PAGES[view()]()}
+addEventListener('hashchange',()=>{err=msg='';draw()});
+const change=e=>{const t=e.target;if(t.name in D)D[t.name]=t.value;else if(t.name in P)P[t.name]=t.value};
+document.addEventListener('input',change);document.addEventListener('change',change);
+document.addEventListener('submit',e=>{e.preventDefault();err=msg='';
+if(e.target.id==='prefs'){prefs={...P};log.push('prefs');msg='Your preferences are up to date.'}
+else{const gap={car:'Choose a vehicle.',work:'Tell us what it needs.',day:'Choose a day.',time:'Choose a drop-off time.'},k=Object.keys(gap).find(x=>!D[x]);if(k)err=gap[k];else{visits.push({...D});log.push('visit');msg='Thank you. We will see you then.'}}
+draw()});
+draw();
+</script></html>

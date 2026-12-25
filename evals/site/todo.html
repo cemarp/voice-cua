@@ -1,0 +1,5 @@
+<!doctype html><title>Todo list</title><style>body{font:15px system-ui;margin:24px;max-width:1000px}button,input,select,textarea{font:inherit;padding:6px 10px;margin:4px}.row{border:1px solid #ddd;padding:8px;margin:6px 0}nav a,nav button{margin-right:12px}dialog{padding:24px}</style><h1>Todo list</h1><input id=n placeholder="New task"><button onclick=add()>Add</button><div id=l></div><script>
+window.items=[{t:'Water the plants',d:false},{t:'Call the dentist',d:false},{t:'Pay rent',d:true}];
+function draw(){l.innerHTML='';items.forEach((x,i)=>{const r=document.createElement('div');r.className='row';r.innerHTML='<label><input type=checkbox '+(x.d?'checked':'')+'> </label><button>Delete</button>';r.querySelector('label').append(x.t);r.querySelector('input').onchange=e=>{x.d=e.target.checked};r.querySelector('button').ariaLabel='Delete '+x.t;r.querySelector('button').onclick=()=>{items.splice(i,1);draw()};l.append(r)})}
+function add(){if(n.value.trim()){items.push({t:n.value.trim(),d:false});n.value='';draw()}}
+n.onkeydown=e=>{if(e.key==='Enter')add()};draw()</script>

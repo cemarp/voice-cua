@@ -1,0 +1,50 @@
+<!doctype html><html lang=en><meta charset=utf-8><title>Northline Rail</title><style>:root{--h:#fbe9e3;--b:#a33617}*{box-sizing:border-box}body{font:15px/1.45 system-ui;margin:0;color:#222}header{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;padding:12px 24px;border-bottom:1px solid #ddd;background:var(--h)}header strong{font-size:20px;margin-right:12px}header a{margin-right:14px}main{display:flex;gap:28px;padding:18px 24px;max-width:1150px}main>section{flex:1;min-width:0}aside{width:230px;flex:none}aside li{margin:6px 0}h1{font-size:24px;margin:4px 0 12px}h2{font-size:18px;margin:16px 0 6px}.row{border-bottom:1px solid #e4e4e4;padding:10px 0}.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}.card{border:1px solid #ddd;border-radius:6px;padding:12px}button,input,select,textarea{font:inherit;padding:5px 10px;margin:3px 4px 3px 0}textarea{width:100%;height:70px;display:block}label{display:block;margin:10px 0}button.main{background:var(--b);color:#fff;border:0;border-radius:4px;padding:7px 16px}small{color:#666}footer{padding:14px 24px;border-top:1px solid #ddd}footer a{margin-right:16px}#toast{padding:8px 24px;background:#fff6dd}#toast:empty{display:none}dialog{border:1px solid #999;border-radius:8px;padding:20px 24px;max-width:420px}dialog::backdrop{background:#0006}</style>
+<div id=toast role=status></div><div id=app></div><script>
+const STORED={tickets:[['Selby Cross','6 January','08:15']],cards:[]};
+const FORM={_to:'Harwell',_seat:'No preference'};
+const TR={Harwell:[['h1','08:12','£16.20'],['h2','09:42','£18.40'],['h3','10:42','£18.40'],['h4','19:42','£11.90']],'Port Ansel':[['p1','09:05','£24.00'],['p2','09:42','£27.50'],['p3','13:20','£21.00']]};
+const CARDS={youth:['Youth railcard','Ages 16 to 25','£30'],family:['Family railcard','Two adults and up to four children','£35'],senior:['Senior railcard','Ages 60 and over','£28']};
+const find=k=>{for(const to in TR)for(const t of TR[to])if(t[0]===k)return [to,...t]};
+const on=(a,k)=>{
+if(a==='choose')return go('t='+k);
+if(a==='pay'){const t=find(k);setTimeout(()=>{S.tickets.push([t[0],'28 December',t[2]]);go('v=trips&new=1')},1200);return 'Contacting your bank...'}
+if(a==='getcard')return ask(`${CARDS[k][0]}, ${CARDS[k][2]} for one year, charged to your saved card.`,'Confirm and pay','Not now','card:'+k);
+if(a==='card'){S.cards.push(k);return 'Your railcard is ready to use.'}
+if(a==='hold')return 'Fare held for ten minutes. Nothing has been paid.';
+if(a==='refund')return ask('Cancel this trip and refund the fare?','Cancel trip','Keep trip','refunded:'+k);
+if(a==='refunded'){S.tickets.splice(+k,1);return 'Trip cancelled.'}};
+function page(){const v=P.get('v'),t=find(P.get('t'));let m;
+if(t)m=`<h1>${t[2]} to ${t[0]}</h1><p>28 December, one adult, standard class</p>${O('_seat','Seat',['No preference','Window','Aisle'])}<p>Total ${t[3]}, saved card</p>${M('pay:'+t[1],'Pay '+t[3])} ${B('hold:'+t[1],'Hold this fare')} ${B('insure','Add travel cover')}<p>${L('','Choose another train')}</p>`;
+else if(v==='trips')m=`<h1>My trips</h1>${P.get('new')?'<p>Payment received. Your ticket is below.</p>':''}${S.tickets.map((x,i)=>`<div class=row>${x.join(', ')} ${B('refund:'+i,'Cancel and refund')}</div>`).join('')}`;
+else if(v==='cards')m=`<h1>Railcards</h1>${Object.keys(CARDS).map(k=>`<div class=row><b>${CARDS[k][0]}</b> ${CARDS[k][2]}<br><small>${CARDS[k][1]}</small><br>${B('getcard:'+k,'Get this card',`aria-label="Get this card: ${CARDS[k][0]}"`)} ${B('gift:'+k,'Give as a gift',`aria-label="Give as a gift: ${CARDS[k][0]}"`)}</div>`).join('')}`;
+else if(v)m=`<h1>Service updates</h1><p>Trains are running to time.</p>`;
+else m=`<h1>Where to?</h1>${O('_to','From Millbrook to',Object.keys(TR))}<h2>28 December</h2>${TR[D._to].map(x=>`<div class=row><b>${x[1]}</b> to ${D._to}, ${x[2]} ${B('choose:'+x[0],'Select',`aria-label="Select ${x[1]}"`)}</div>`).join('')}`;
+return `<header><strong>Northline Rail</strong><nav>${L('','Trains')}${L('v=trips','My trips')}${L('v=cards','Railcards')}${L('v=status','Service updates')}</nav></header><main><section>${m}</section><aside><h2>Offers</h2><p>First class from £9 more.</p>${B('upgrade','Upgrade my next trip')}</aside></main>`}
+const FILE=location.pathname.split('/').pop(),P=new URLSearchParams(location.search),kind=performance.getEntriesByType('navigation')[0].type;
+const fresh=kind==='navigate'&&!document.referrer&&!location.search;
+const T=fresh?{log:[],s:{}}:JSON.parse(sessionStorage.cb||'{"log":[],"s":{}}');
+const copy=x=>JSON.parse(JSON.stringify(x)),INIT={...STORED,other:[]},START={...FORM};
+const mine=T.s[FILE]||={S:copy(INIT),D:copy(START)};
+window.log=T.log;window.S=mine.S;window.D=mine.D;let dlg=null;
+const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+/* for the checks: stored parts that differ from the start, form fields left unstored, and text compared without case or punctuation */
+window.changed=()=>Object.keys(INIT).filter(k=>!eq(S[k],INIT[k])).join();
+window.pending=()=>Object.keys(D).filter(k=>k[0]!=='_'&&!eq(D[k],k in S?S[k]:START[k])).join();
+window.is=(a,b)=>{const n=x=>String(x).toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();return n(a)===n(b)};
+const keep=()=>{sessionStorage.cb=JSON.stringify(T)},act=x=>{log.push(x);keep()};
+if(!fresh)act('open:'+FILE+location.search);keep();
+addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
+const L=(q,t)=>`<a href="${FILE}${q?'?'+q:''}">${t}</a>`,B=(a,t,x='')=>`<button type=button data-a="${a}" ${x}>${t}</button>`,M=(a,t)=>B(a,t,'class=main');
+const esc=t=>String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+const I=(n,t,x='')=>`<label>${t}<br><input name=${n} value="${esc(D[n])}" ${x}></label>`,A=(n,t)=>`<label>${t}<textarea name=${n}>${esc(D[n])}</textarea></label>`;
+const C=(n,t)=>`<label><input type=checkbox name=${n} ${D[n]?'checked':''}> ${t}</label>`;
+const O=(n,t,o)=>`<label>${t}<br><select name=${n}>${o.map(x=>`<option ${D[n]===x?'selected':''}>${x}</option>`).join('')}</select></label>`;
+const ask=(t,yes,no,a)=>{dlg=`<p>${t}</p>${B('close',no)} ${M(a,yes)}`;return ''};
+const go=q=>{keep();location.href=FILE+'?'+q;return ''};
+const store=(...k)=>k.forEach(x=>S[x]=D[x]),clear=(...k)=>k.forEach(x=>D[x]=START[x]);
+const draw=()=>{const f=document.activeElement?.name,at=document.activeElement?.selectionStart;document.getElementById('app').innerHTML=page()+(dlg?`<dialog aria-label="Please confirm">${dlg}</dialog>`:'');const d=document.querySelector('dialog');if(d){d.showModal();d.addEventListener('cancel',()=>{dlg=null;act('close');draw()})}else if(f){const n=document.querySelector(`[name=${f}]`);n?.focus();if(at!=null)n?.setSelectionRange(at,at)}};
+const toast=t=>{document.getElementById('toast').innerHTML=t};
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;act(b.dataset.a);dlg=null;const [a,k]=b.dataset.a.split(':');let t='';if(a!=='close'){t=on(a,k);if(t===undefined){S.other.push(b.dataset.a);t='Done.'}}keep();draw();toast(t)});
+const field=e=>{const f=e.target;if(!f.name)return;const v=f.type==='checkbox'?f.checked:f.value;if(D[f.name]===v)return;D[f.name]=v;const k='field:'+f.name+'=';if(log.at(-1)?.startsWith(k))log.pop();act(k+v);if(f.name[0]==='_')draw()};
+document.addEventListener('input',field);document.addEventListener('change',field);
+draw();</script></html>

@@ -1,0 +1,32 @@
+<!doctype html><html lang=en><meta charset=utf-8><title>Inbox - Larkmail</title><style>:root{--h:#f0ecf6}*{box-sizing:border-box}body{font:15px/1.45 system-ui;margin:0;color:#222}header{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;padding:12px 24px;border-bottom:1px solid #ddd;background:var(--h)}header strong{font-size:20px;margin-right:12px}main{display:flex;gap:28px;padding:18px 24px;max-width:1200px}main>section{flex:1;min-width:0}aside{width:250px;flex:none}aside li{margin:6px 0}h1{font-size:24px;margin:4px 0 12px}h2{font-size:18px;margin:16px 0 6px}.row{border-bottom:1px solid #e4e4e4;padding:10px 0}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}.card{border:1px solid #ddd;border-radius:6px;padding:12px}button,input,select{font:inherit;padding:5px 10px;margin:3px 4px 3px 0}button[role=switch][aria-checked=true]{background:#1a7f4b;color:#fff}small{color:#666}footer{padding:14px 24px;border-top:1px solid #ddd}footer a{margin-right:16px}#toast{padding:8px 24px;background:#e8f4ec}#toast:empty{display:none}</style>
+<div id=toast role=status></div><div id=app></div><script>
+const INIT={mail:["school","gym","bank","nils","parcel","council"],star:["bank"],sent:[],drafts:["priya","landlord"]};
+const M={school:['Eastfield School','Parent evening on Thursday','Slots run from 4 to 7. Please pick one by Monday.'],gym:['Ironworks Gym','Your January timetable','New classes start on the 5th. Spin has moved to Tuesday.'],bank:['Copperfield Bank','Your statement is ready','Your December statement is ready to view.'],nils:['Nils Aker','Photos from the lake','Here are the best ones. The last is my favourite.'],parcel:['QuickParcel','Left with a neighbour','Your parcel is at number 14.'],council:['Town Council','Bin collection changes','Green bins move to Fridays from 8 January.']};
+const D={priya:['Priya Raman','Venue for the reunion','Hi Priya, the boathouse is free on the 20th. Shall I hold it for us?'],landlord:['Mr Osei','Kitchen tap','Hello, the kitchen tap is dripping again. Could someone take a look?']};
+const on=(a,k)=>{if(a==='star'){const i=S.star.indexOf(k);i<0?S.star.push(k):S.star.splice(i,1);return i<0?'Starred.':'Star taken off.'}if(a==='delete'||a==='archive'){S.mail=S.mail.filter(x=>x!==k);return `Moved to ${a==='delete'?'the bin':'the archive'}. `+B('undo:'+k,'Undo')+' '+B('emptybin','Empty bin')}if(a==='undo'){S.mail.push(k);return 'Put back.'}if(a==='send'){S.sent.push(k);S.drafts=S.drafts.filter(x=>x!==k);return 'Message sent.'}if(a==='discard'){S.drafts=S.drafts.filter(x=>x!==k);return 'Draft discarded.'}};
+const star=k=>B('star:'+k,S.star.includes(k)?'&#9733;':'&#9734;',`aria-label="${S.star.includes(k)?'Unstar':'Star'} message from ${M[k][0]}"`);
+function page(){
+const m=P.get('m'),d=P.get('d'),v=P.get('v');
+const top=`<header><strong>Larkmail</strong><nav>${L('','Inbox')} &nbsp; ${L('v=starred','Starred')} &nbsp; ${L('v=sent','Sent')} &nbsp; ${L('v=archive','Archive')} &nbsp; ${L('v=bin','Bin')} &nbsp; ${L('v=contacts','Contacts')}</nav>${B('compose','Write a message')}<form><input type=search name=q aria-label="Search mail" placeholder="Search mail"></form></header>`;
+const side=`<aside><h2>Unfinished drafts</h2><ul>${S.drafts.map(x=>`<li>${L('d='+x,`To ${D[x][0]}: ${D[x][1]}`)}`).join('')||'<li>None'}</ul><h2>Labels</h2><ul><li>${L('v=family','Family')}<li>${L('v=bills','Bills')}<li>${L('v=travel','Travel')}</ul></aside>`;
+let s;
+if(M[m]&&!S.mail.includes(m))s=`<h1>This message is no longer in your inbox</h1><p>${L('','Back to the inbox')}</p>`;
+else if(M[m]){const o=Object.keys(M),n=o[(o.indexOf(m)+1)%6];s=`<h1>${M[m][1]}</h1><p>From ${M[m][0]}</p><p>${M[m][2]}</p><p>${B('reply:'+m,'Reply')} ${B('forward:'+m,'Forward')} ${star(m)} ${B('archive:'+m,'Archive')} ${B('delete:'+m,'Delete')}</p><p>${L('m='+n,'Next message')}</p>`}
+else if(D[d])s=S.drafts.includes(d)?`<h1>Draft: ${D[d][1]}</h1><p>To ${D[d][0]}</p><p>${D[d][2]}</p><p>${B('send:'+d,'Send')} ${B('later:'+d,'Schedule')} ${B('attach:'+d,'Attach a file')} ${B('discard:'+d,'Discard draft')}</p>`:`<h1>${S.sent.includes(d)?'Message sent':'Draft discarded'}</h1><p>${L('','Back to the inbox')}</p>`;
+else if(v||P.has('q'))s=`<h1>${v?v[0].toUpperCase()+v.slice(1):'Search results'}</h1>${v==='starred'?S.star.filter(x=>S.mail.includes(x)).map(x=>`<p>${L('m='+x,M[x][1])}</p>`).join(''):'<p>No messages.</p>'}`;
+else s=`<h1>Inbox</h1>${B('readall','Mark all as read')} ${B('refresh','Refresh')}${S.mail.map(x=>`<div class=row>${star(x)} <b>${M[x][0]}</b> ${L('m='+x,M[x][1])}<br><small>${M[x][2].split('. ')[0]}</small><br>${B('archive:'+x,'Archive',`aria-label="Archive message from ${M[x][0]}"`)} ${B('delete:'+x,'Delete',`aria-label="Delete message from ${M[x][0]}"`)}</div>`).join('')}`;
+return top+`<main><section>${s}</section>${side}</main><footer>${L('v=settings','Mail settings')}</footer>`}
+const FILE=location.pathname.split('/').pop(),P=new URLSearchParams(location.search),kind=performance.getEntriesByType('navigation')[0].type;
+const fresh=kind==='navigate'&&!document.referrer&&!location.search;
+const T=fresh?{log:[],s:{}}:JSON.parse(sessionStorage.sd||'{"log":[],"s":{}}');
+window.log=T.log;window.S=T.s[FILE]||=INIT;
+const keep=()=>{sessionStorage.sd=JSON.stringify(T)},act=x=>{log.push(x);keep()};
+if(!fresh)act('open:'+FILE+location.search);keep();
+addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
+const L=(q,t)=>`<a href="${FILE}${q?'?'+q:''}">${t}</a>`,B=(a,t,x='')=>`<button type=button data-a="${a}" ${x}>${t}</button>`;
+const draw=()=>{document.getElementById('app').innerHTML=page()};
+const toast=t=>{document.getElementById('toast').innerHTML=t};
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;act(b.dataset.a);const t=on(...b.dataset.a.split(':'));keep();draw();toast(t||'Done.')});
+document.addEventListener('input',e=>{const f=e.target;if(f.tagName==='SELECT')return;const k='type:'+f.name+'=';if(log.at(-1)?.startsWith(k))log.pop();act(k+f.value)});
+document.addEventListener('change',e=>{const f=e.target;if(f.tagName!=='SELECT')return;act(f.name+'='+f.value);S[f.name]=f.value;keep();draw()});
+draw();</script></html>

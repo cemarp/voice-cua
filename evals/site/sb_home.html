@@ -1,0 +1,17 @@
+<!doctype html><html lang=en><meta charset=utf-8><title>Hearth</title><style>body{font:15px system-ui;margin:0;color:#222}header{background:#1f5c4d;color:#fff;padding:12px 24px;display:flex;gap:18px;align-items:center;flex-wrap:wrap}header a,header b{color:#fff}header b{font-size:19px;margin-right:14px}main{margin:18px 24px;max-width:1080px}button,input,select{font:inherit;padding:5px 10px;margin:3px}.row{border:1px solid #ddd;border-radius:6px;padding:9px 12px;margin:7px 0}.cols{display:flex;gap:28px}.cols>*{flex:1}.side{flex:0 0 260px}.m{color:#666}footer{border-top:1px solid #ddd;margin-top:24px;padding:14px 24px}footer a{margin-right:16px}h1{font-size:25px;margin:8px 0}h2{font-size:18px}.on{background:#dff3e2}.note{background:#fff6d8;padding:8px 12px;margin:8px 0}</style>
+<header id=hd></header><main id=mn></main><footer id=ft></footer><script>
+const INIT={lights:{Kitchen:true,Hallway:true,'Living room':false,Bedroom:false,Porch:false,Garage:true},temp:18,mode:'Heat',locked:true,scene:null,fan:false};
+const DO={light(k){S.lights[k]=!S.lights[k]},temp(d){S.temp+=+d},scene(k){S.scene=k},lock(){S.locked=!S.locked},fan(){S.fan=!S.fan}};
+const T={energy:'Energy use',cameras:'Cameras',routines:'Routines',members:'Household',support:'Support',sched:'Heating schedule'};
+const W=(a,n,v)=>`<div class="row ${v?'on':''}">${n} <button role=switch data-a="${a}" aria-checked=${v} aria-label="${n}">${v?'On':'Off'}</button></div>`;
+function draw(){$('mn').innerHTML=pg!=='home'?`<h1>${T[pg]||pg}</h1><p>No data yet.</p><p>${L('home','Back to the dashboard')}</p>`:`<h1>Good evening</h1><div class=cols><div><h2>Lights</h2>${Object.entries(S.lights).map(([k,v])=>W('light:'+k,k+' light',v)).join('')}</div><div><h2>Climate</h2><div class=row><p>Thermostat set to ${S.temp} °C</p>${B('temp:-1','−','Thermostat down one degree')}${B('temp:1','+','Thermostat up one degree')}<p>${L('sched','Heating schedule')}</p></div>${W('fan','Bathroom fan',S.fan)}<h2>Scenes</h2>${['Good night','Movie time','Away'].map(k=>B('scene:'+k,k)).join('')}<h2>Front door</h2>${B('lock',S.locked?'Unlock front door':'Lock front door')}</div></div>`}
+const F=location.pathname.split('/').pop(),nt=performance.getEntriesByType('navigation')[0].type,pg=new URLSearchParams(location.search).get('p')||'home';
+const $=i=>document.getElementById(i),fresh=nt==='navigate'&&!document.referrer&&!location.search,old=fresh?null:JSON.parse(sessionStorage[F]||'null');
+window.S=old||{log:[],...INIT};window.log=S.log;const save=()=>{sessionStorage[F]=JSON.stringify(S)};
+if(!old)log.push('start:'+pg);else if(nt==='navigate')log.push('open:'+pg);else if(nt==='back_forward')log.push('back:'+pg);save();
+addEventListener('pageshow',e=>{if(e.persisted){const s=JSON.parse(sessionStorage[F]);s.log.push('back:'+pg);sessionStorage[F]=JSON.stringify(s);location.reload()}});
+const L=(p,t)=>`<a href="${F}?p=${p}">${t}</a>`,B=(a,t,n)=>`<button data-a="${a}"${n?` aria-label="${n}"`:''}>${t}</button>`;
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a,i=a.indexOf(':'),k=i<0?a:a.slice(0,i);log.push(a);DO[k]?.(i<0?'':a.slice(i+1));save();draw()});
+document.addEventListener('input',e=>{const x='edit:'+e.target.id;if(log.at(-1)!==x)log.push(x);save()});
+
+$('hd').innerHTML=`<b>Hearth</b>${L('home','Dashboard')}${L('energy','Energy use')}${L('cameras','Cameras')}${L('routines','Routines')}${L('members','Household')}`;$('ft').innerHTML=`${L('support','Support')}${L('energy','See this month&rsquo;s usage')}`;draw()</script></html>

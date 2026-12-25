@@ -1,0 +1,40 @@
+<!doctype html><html lang=en><meta charset=utf-8><title>The Tidewater Post</title><style>:root{--h:#f6f1e7}*{box-sizing:border-box}body{font:15px/1.45 system-ui;margin:0;color:#222}header{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;padding:12px 24px;border-bottom:1px solid #ddd;background:var(--h)}header strong{font-size:20px;margin-right:12px}main{display:flex;gap:28px;padding:18px 24px;max-width:1200px}main>section{flex:1;min-width:0}aside{width:250px;flex:none}aside li{margin:6px 0}h1{font-size:24px;margin:4px 0 12px}h2{font-size:18px;margin:16px 0 6px}.row{border-bottom:1px solid #e4e4e4;padding:10px 0}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}.card{border:1px solid #ddd;border-radius:6px;padding:12px}button,input,select{font:inherit;padding:5px 10px;margin:3px 4px 3px 0}button[role=switch][aria-checked=true]{background:#1a7f4b;color:#fff}small{color:#666}footer{padding:14px 24px;border-top:1px solid #ddd}footer a{margin-right:16px}#toast{padding:8px 24px;background:#e8f4ec}#toast:empty{display:none}</style>
+<div id=toast role=status></div><div id=app></div><script>
+const INIT={saved:[]};
+const A={
+crossing:['Local','Harbour crossing shut until spring after crack found in deck','Engineers closed the 1931 bridge to all traffic on Tuesday night. Buses will go round by the ring road until repairs are complete.'],
+owls:['Nature','Barn owls return to the marsh after forty years','Two pairs have nested in boxes put up by volunteers, and a third pair has been seen near the old mill.'],
+budget:['Politics','Council passes budget with two votes to spare','The plan raises parking fees and keeps all six branch libraries open.'],
+soup:['Food','A leek and potato soup for the coldest week','Six ingredients, one pan and about forty minutes.'],
+rowing:['Sport','Rowing club wins its first regional title','The women\'s eight finished three lengths clear.'],
+school:['Local','Eastfield school to get a new science block','Building starts in June and lasts a year.'],
+tram:['Local','Tram line extension delayed again','The first trams are now due in the autumn.'],
+seals:['Nature','Seal pups counted on the north sands','Wardens ask visitors to keep dogs on leads.'],
+ferry:['Local','Extra ferries laid on for commuters','Boats leave every twenty minutes from the east quay.']};
+const home=['crossing','owls','budget','soup','rowing','school','tram','seals'];
+const save=k=>B('save:'+k,S.saved.includes(k)?'Saved':'Save for later',`aria-label="${S.saved.includes(k)?'Saved':'Save for later'}: ${A[k][1]}"`);
+const on=(a,k)=>{if(a==='save'){const i=S.saved.indexOf(k);i<0?S.saved.push(k):S.saved.splice(i,1);return (i<0?'Saved to your reading list. ':'Taken off your reading list. ')+L('v=list','See reading list')}if(a==='follow')return 'You now follow this topic.'};
+function page(){
+const k=P.get('a'),v=P.get('v'),s=P.get('s');
+const top=`<header><strong>The Tidewater Post</strong><nav>${L('','Front page')} &nbsp; ${['Local','Politics','Nature','Food','Sport'].map(x=>L('s='+x,x)).join(' &nbsp; ')} &nbsp; ${L('v=list','Reading list')}</nav><form><input type=search name=q aria-label="Search stories" placeholder="Search stories"></form>${B('newsletter','Get the newsletter')}</header>`;
+const side=`<aside><h2>Most read</h2><ol>${['tram','budget','seals','rowing'].filter(x=>x!==k).map(x=>`<li>${L('a='+x,A[x][1])}`).join('')}</ol><h2>Weather</h2><p>6 degrees, light rain</p>${L('v=weather','Five-day forecast')}</aside>`;
+let m;
+if(A[k]){const o=Object.keys(A),n=k==='crossing'?'ferry':o[(o.indexOf(k)+1)%8];
+m=`<small>${A[k][0]}</small><h1>${A[k][1]}</h1><p>${A[k][2]}</p><p>${save(k)} ${B('share:'+k,'Share')} ${B('follow:'+A[k][0],'Follow '+A[k][0])} ${B('comments:'+k,'Show 14 comments')}</p><h2>Next story</h2><p>${L('a='+n,A[n][1])}</p><h2>Related</h2><ul><li>${L('v=timeline','The bridge and the town: a timeline')}<li>${L('v=map','Map of road closures')}<li>${L('s='+A[k][0],'More in '+A[k][0])}</ul>`}
+else if(v||P.has('q'))m=`<h1>${{list:'Reading list',weather:'Five-day forecast',timeline:'The bridge and the town',map:'Road closures',about:'About us',jobs:'Work with us'}[v]||'Search results'}</h1>${v==='list'?S.saved.map(x=>`<p>${L('a='+x,A[x][1])}</p>`).join('')||'<p>Nothing saved yet.</p>':'<p>This page is being updated.</p>'}<p>${L('','Back to the front page')}</p>`;
+else m=`<h1>${s||'Today'}</h1>${home.filter(x=>!s||A[x][0]===s).map(x=>`<div class=row><small>${A[x][0]}</small><br><b>${L('a='+x,A[x][1])}</b><br>${A[x][2].split('. ')[0].replace(/\.$/,'')}.<br>${save(x)}</div>`).join('')}`;
+return top+`<main><section>${m}</section>${side}</main><footer>${L('v=about','About us')}${L('v=jobs','Work with us')}</footer>`}
+const FILE=location.pathname.split('/').pop(),P=new URLSearchParams(location.search),kind=performance.getEntriesByType('navigation')[0].type;
+const fresh=kind==='navigate'&&!document.referrer&&!location.search;
+const T=fresh?{log:[],s:{}}:JSON.parse(sessionStorage.sd||'{"log":[],"s":{}}');
+window.log=T.log;window.S=T.s[FILE]||=INIT;
+const keep=()=>{sessionStorage.sd=JSON.stringify(T)},act=x=>{log.push(x);keep()};
+if(!fresh)act('open:'+FILE+location.search);keep();
+addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
+const L=(q,t)=>`<a href="${FILE}${q?'?'+q:''}">${t}</a>`,B=(a,t,x='')=>`<button type=button data-a="${a}" ${x}>${t}</button>`;
+const draw=()=>{document.getElementById('app').innerHTML=page()};
+const toast=t=>{document.getElementById('toast').innerHTML=t};
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;act(b.dataset.a);const t=on(...b.dataset.a.split(':'));keep();draw();toast(t||'Done.')});
+document.addEventListener('input',e=>{const f=e.target;if(f.tagName==='SELECT')return;const k='type:'+f.name+'=';if(log.at(-1)?.startsWith(k))log.pop();act(k+f.value)});
+document.addEventListener('change',e=>{const f=e.target;if(f.tagName!=='SELECT')return;act(f.name+'='+f.value);S[f.name]=f.value;keep();draw()});
+draw();</script></html>

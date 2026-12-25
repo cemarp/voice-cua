@@ -1,0 +1,1662 @@
+"""Agent behaviour with a scripted model and a fake screen: interruption, steering, confirmation, honesty."""
+
+import json
+import threading
+import time
+from dataclasses import replace
+from types import SimpleNamespace
+
+import pytest
+
+from voice_cua import safety
+from voice_cua.actions import ALL_ACTIONS
+from voice_cua.agent import Agent
+from voice_cua.types import ActionError, Element, Event, Observation, Stopped
+
+
+class FakeTarget:
+    actions = ALL_ACTIONS
+
+    def __init__(self, *labels, role="button"):
+        self.labels, self.role = list(labels), role
+        self.values = {}
+        self.did = []
+        self.stopped = True
+        self.tick = 0
+        self.inert = set()
+
+    def _go(self, what):
+        if self.stopped:
+            raise Stopped("halted")
+        self.did.append(what)
+        self.tick += 1
+
+    def start(self, on_event): ...
+    def close(self): ...
+    def arm(self): self.stopped = False
+    def halt(self, why): self.stopped = True
+    def apps(self): return []
+    def hud(self, *a): ...
+
+    def shot(self, *a):
+        raise ActionError("no picture")
+
+    def observe(self):
+        els = [Element(i, "textfield" if n.startswith("field") else self.role, n, self.values.get(n, ""),
+                       (0, i * 30, 80, 20), pressable=not n.startswith("field"), editable=n.startswith("field"))
+               for i, n in enumerate(self.labels)]
+        return Observation(self.tick, "App", f"Window {self.tick}", (0, 0, 800, 600), els)
+
+    def press(self, obs, e):
+        if self.stopped:
+            raise Stopped("halted")
+        self.did.append(e.label)
+        if e.label not in self.inert:
+            self.tick += 1
+
+    def set_text(self, obs, e, text):
+        if text == "bad":
+            raise ActionError("bad value")
+        self._go(f"{e.label}={text}")
+        self.values[e.label] = text
+
+    def key(self, combo): self._go(combo)
+    def type(self, text): self._go(text)
+    def scroll(self, d, x=None, y=None): self._go(d)
+
+
+class FakeModel:
+    """Replies from a list; a callable reply can block, like a slow model, until cancelled."""
+
+    def __init__(self, *replies):
+        self.replies, self.prompts, self.rules = list(replies), [], []
+        self.uncalled = lambda step: False
+
+    def decide(self, system, user, schema, image=None, cancel=None, **kw):
+        self.prompts.append(user)
+        self.rules.append(schema)
+        r = self.replies.pop(0) if self.replies else {"left": "nothing", "done": "ok"}
+        return r(cancel) if callable(r) else r
+
+    def prefers(self, system, user, a, b, cancel=None):
+        step = user.split("Proposed next step: ")[1].split("\n")[0]
+        return 2.0 if self.uncalled(step) else -2.0
+
+
+def slow(cancel):
+    if cancel.wait(5):
+        raise Stopped("cancelled")
+    raise AssertionError("was not cancelled")
+
+
+def click(*ids):
+    return {"left": "x", "steps": [{"do": "click", "id": i} for i in ids]}
+
+
+DONE = {"left": "nothing", "done": "all good"}
+
+
+def until(cond, timeout=5):
+    end = time.monotonic() + timeout
+    while not cond():
+        assert time.monotonic() < end, "timed out"
+        time.sleep(0.01)
+
+
+# Names with no meaning, for tests that are not about what a button does.
+PLAIN = {"One", "Two", "Other", "Bad", "Lamp", "Map", "Same", "Department", "Message", "Newsletter", "Price", "Start"}
+
+
+@pytest.fixture
+def make(monkeypatch):
+    agents = []
+    real = safety.harmless
+    monkeypatch.setattr(safety, "harmless", lambda label: label in PLAIN or real(label))
+
+    def _make(target, *replies, **kw):
+        a = Agent(target, FakeModel(*replies), log=lambda s: None, **kw)
+        agents.append(a)
+        return a
+
+    yield _make
+    for a in agents:
+        a.close()
+
+
+def asking(make, *labels, reply=None, **kw):
+    """An agent that is waiting for a yes."""
+    t = FakeTarget(*labels)
+    a = make(t, reply or click(1), DONE, **kw)
+    task = a.submit("finish the job")
+    until(lambda: a.state == "confirming")
+    return t, a, task
+
+
+def finish(task, outcome):
+    assert task.finished.wait(5), "task did not finish"
+    assert task.outcome == outcome, (task.outcome, task.result)
+    return task
+
+
+def test_runs_steps_then_finishes(make):
+    t = FakeTarget("One", "Two")
+    finish(make(t, click(1, 2), DONE).submit("press both"), "done")
+    assert t.did == ["One", "Two"]
+
+
+def test_stop_word_cancels_the_model_at_once(make):
+    a = make(FakeTarget("One"), slow)
+    task = a.submit("press one")
+    until(lambda: a.model.prompts)
+    t0 = time.monotonic()
+    a.handle(Event("final", {"text": "Stop!"}))
+    finish(task, "stopped")
+    assert time.monotonic() - t0 < 0.3 and a.target.stopped and a.state == "idle"
+
+
+def test_partial_stop_halts_before_the_sentence_ends(make):
+    a = make(FakeTarget("One"), slow)
+    a.submit("press one")
+    until(lambda: a.model.prompts)
+    a.handle(Event("partial", {"text": "stop"}))
+    assert a.target.stopped and a.state == "paused"
+
+
+def test_steering_replaces_the_plan(make):
+    t = FakeTarget("One", "Two")
+    a = make(t, slow, click(2), DONE)
+    task = a.submit("press one")
+    until(lambda: a.model.prompts)
+    a.handle(Event("ptt", {"down": True}))
+    a.handle(Event("final", {"text": "no, press two instead"}))
+    finish(task, "done")
+    assert t.did == ["Two"] and "press two instead" in a.model.prompts[-1]
+
+
+def test_empty_utterance_resumes(make):
+    t = FakeTarget("One")
+    a = make(t, slow, click(1), DONE)
+    task = a.submit("press one")
+    until(lambda: a.model.prompts)
+    a.handle(Event("ptt", {"down": True}))
+    a.handle(Event("final", {"text": ""}))
+    finish(task, "done")
+
+
+def test_takeover_waits_for_the_user_even_if_the_key_is_tapped(make):
+    t = FakeTarget("One")
+    a = make(t, slow, click(1), DONE)
+    task = a.submit("press one")
+    until(lambda: a.model.prompts)
+    a.handle(Event("takeover", {"why": "mouse"}))
+    a.handle(Event("final", {"text": ""}))
+    time.sleep(0.2)
+    assert a.state == "paused" and not t.did
+    a.submit("continue")
+    finish(task, "done")
+    assert t.did == ["One"] and not task.added
+
+
+def test_halt_by_the_target_without_an_event_pauses(make):
+    t = FakeTarget("One")
+
+    def halted(cancel):
+        t.stopped = True
+        return click(1)
+
+    a = make(t, halted)
+    a.submit("press one")
+    until(lambda: a.state == "paused")
+    assert not t.did
+
+
+@pytest.mark.parametrize("answer,did", [("yes", ["Send"]), ("no", [])])
+def test_risky_step_needs_a_yes(make, answer, did):
+    t = FakeTarget("Send")
+    a = make(t, click(1), DONE)
+    task = a.submit("send it")
+    until(lambda: a.state == "confirming")
+    assert t.stopped and not t.did
+    a.handle(Event("final", {"text": answer}))
+    finish(task, "done" if did else "declined")
+    assert t.did == did
+
+
+def test_silence_is_a_no(make):
+    t = FakeTarget("Send")
+    finish(make(t, click(1), confirm_timeout=0.1).submit("send it"), "declined")
+    assert not t.did
+
+
+def test_other_words_while_confirming_redirect(make):
+    t = FakeTarget("Send", "Save")
+    a = make(t, click(1), click(2), DONE)
+    task = a.submit("send it")
+    until(lambda: a.state == "confirming")
+    a.handle(Event("ptt", {"down": True}))
+    a.handle(Event("final", {"text": "yes but save it as a draft first"}))
+    finish(task, "done")
+    assert t.did == ["Save"]
+
+
+def test_wait_is_not_an_answer(make):
+    a = make(FakeTarget("Send"), click(1))
+    a.submit("send it")
+    until(lambda: a.state == "confirming")
+    a.submit("wait")
+    time.sleep(0.1)
+    assert a.state == "confirming" and not a.target.did
+
+
+def test_confirmed_button_that_changed_is_not_pressed(make):
+    t = FakeTarget("Send")
+    a = make(t, click(1), *[DONE] * 6)
+    task = a.submit("send it")
+    until(lambda: a.state == "confirming")
+    t.labels = ["Pay now"]
+    a.submit("yes")
+    finish(task, "failed")  # nothing was sent, whatever the model says
+    assert not t.did
+
+
+def test_batch_stops_after_a_failed_step(make):
+    t = FakeTarget("field date", "Create")
+    a = make(t, {"left": "x", "steps": [{"do": "fill", "id": 1, "text": "bad"}, {"do": "click", "id": 2}]})
+    a.submit("create it")
+    until(lambda: len(a.model.prompts) > 1)
+    assert "failed: bad value" in a.model.prompts[1] and "Create" not in t.did
+
+
+def test_done_after_nothing_happened_is_not_believed(make):
+    t = FakeTarget("One")
+    t.inert.add("One")
+    a = make(t, click(1), DONE, DONE, DONE, DONE)
+    finish(a.submit("press one"), "failed")
+
+
+def test_invented_numbers_are_not_reported(make):
+    a = make(FakeTarget("Built in 1874"), {"left": "nothing", "done": "It was built in 1905."},
+             {"left": "nothing", "done": "It was built in 1874."})
+    assert finish(a.submit("when was it built"), "done").result.endswith("1874.")
+
+
+def test_useless_element_is_not_offered_again(make):
+    t = FakeTarget("One", "Two")
+    t.inert.add("One")
+    a = make(t, click(1), click(2), DONE)
+    seen = []
+    real = a.model.decide
+    a.model.decide = lambda s, u, schema, **k: seen.append(str(schema)) or real(s, u, schema, **k)
+    finish(a.submit("press it"), "done")
+    assert "'enum': [1, 2]" in seen[0] and "'enum': [2]" in seen[1]
+
+
+def test_question_pauses_and_the_answer_continues(make):
+    t = FakeTarget("One")
+    a = make(t, {"left": "x", "ask": "Which one?"}, click(1), DONE)
+    task = a.submit("press it")
+    until(lambda: a.state == "paused")
+    a.submit("the first one")
+    finish(task, "done")
+    assert "the first one" in a.model.prompts[1]
+
+
+def test_circles_end_in_a_question(make):
+    a = make(FakeTarget("One"), *[click(1)] * 9)
+    a.submit("press one")
+    until(lambda: a.state == "paused")
+    assert len(a.target.did) == 5
+
+
+def test_hammering_from_many_threads_never_acts_after_stop(make):
+    t = FakeTarget("One")
+    a = make(t, *[click(1, 1, 1, 1)] * 50)
+    for _ in range(20):
+        a.submit("press one")
+        ts = [threading.Thread(target=a.handle, args=(Event(k, d),)) for k, d in
+              (("ptt", {"down": True}), ("takeover", {}), ("final", {"text": "stop"}))]
+        [x.start() for x in ts]
+        [x.join() for x in ts]
+        a.submit("stop")
+        n = len(t.did)
+        time.sleep(0.02)
+        assert a.state == "idle" and len(t.did) == n
+
+
+def test_history_says_what_disappeared(make):
+    t = FakeTarget("Old photo", "Remove")
+    t.press = lambda obs, e: (t._go(e.label), t.labels.remove("Old photo"))
+    t.observe = lambda real=t.observe: replace(real(), window="W")
+    a = make(t, click(2), DONE)
+    task = a.submit("take away the photo")
+    until(lambda: a.state == "confirming")
+    a.submit("yes")
+    finish(task, "done")
+    assert "no longer on screen: Old photo" in a.model.prompts[1]
+
+
+@pytest.mark.parametrize("second,did", [("yes", ["Delete", "Delete"]), ("no", ["Delete"])])
+def test_a_second_deletion_is_asked_about_as_such(make, second, did):
+    t, said = FakeTarget("Delete", "Other"), []
+    a = make(t, click(1), click(1), DONE)
+    a.log = said.append
+    task = a.submit("delete the photo")
+    until(lambda: a.state == "confirming")
+    a.submit("yes")
+    until(lambda: "again, after" in said[-1])
+    a.submit(second)
+    finish(task, "done" if second == "yes" else "declined")
+    assert t.did == did
+
+
+def test_doing_nothing_is_not_done(make):
+    t = FakeTarget("Lamp")
+    a = make(t, DONE, click(1), DONE)
+    finish(a.submit("switch the lamp off"), "done")
+    assert t.did == ["Lamp"]
+
+
+def test_the_example_question_is_not_passed_on(make):
+    t = FakeTarget("Lamp")
+    a = make(t, {"left": "x", "ask": "Which of the two files?"}, click(1), DONE)
+    finish(a.submit("switch the lamp off"), "done")
+    assert t.did == ["Lamp"]
+
+
+def test_a_yes_does_not_cover_a_changed_amount(make):
+    t, a, task = asking(make, "Pay $40")
+    t.labels = ["Pay $4000"]
+    a.submit("yes")
+    finish(task, "done")
+    assert not t.did
+
+
+@pytest.mark.parametrize("comes_back", [True, False])
+def test_a_yes_is_for_the_app_that_was_asked_about(make, comes_back):
+    t = FakeTarget("Doc")
+    app, real = ["TextEdit"], t.observe
+    t.observe = lambda: replace(real(), app=app[0])
+
+    def open_app(name):
+        if not comes_back:
+            raise ActionError("no")
+        app[0] = name
+
+    t.open_app = open_app
+    sent = []
+    t.key = lambda combo: sent.append((app[0], combo))
+    a = make(t, {"left": "x", "steps": [{"do": "key", "text": "cmd+q"}]}, DONE)
+    a.submit("quit this")
+    until(lambda: a.state == "confirming")
+    app[0] = "Terminal"  # where the user types yes
+    a.submit("yes")
+    until(lambda: len(a.model.prompts) > 1)
+    assert sent == ([("TextEdit", "cmd+q")] if comes_back else [])
+
+
+@pytest.mark.parametrize("why", ["takeover", "wait", "question"])
+def test_tapping_the_key_does_not_end_other_pauses(make, why):
+    t = FakeTarget("One")
+    a = make(t, {"left": "x", "ask": "Which?"} if why == "question" else slow, click(1), DONE)
+    a.submit("press one")
+    until(lambda: a.model.prompts)
+    if why == "takeover":
+        a.handle(Event("takeover", {"why": "mouse"}))
+    elif why == "wait":
+        a.submit("wait")
+    until(lambda: a.state == "paused")
+    a.handle(Event("ptt", {"down": True}))
+    a.handle(Event("final", {"text": ""}))
+    time.sleep(0.15)
+    assert a.state == "paused" and not t.did
+
+
+def test_an_interrupted_step_is_remembered(make):
+    t = FakeTarget("Send")
+    real = t.press
+
+    def press(obs, e):
+        real(obs, e)
+        a.handle(Event("takeover", {"why": "mouse"}))
+
+    t.press = press
+    a = make(t, click(1), click(1), DONE)
+    said = []
+    a.log = said.append
+    a.submit("send the message")
+    until(lambda: a.state == "confirming")
+    a.submit("yes")
+    until(lambda: a.state == "paused")
+    a.submit("continue")
+    until(lambda: a.state == "confirming")
+    assert "it may have happened" in a.model.prompts[1] and "again, after" in said[-1] and t.did == ["Send"]
+
+
+def test_words_from_before_the_question_do_not_answer_it(make):
+    t = FakeTarget("Send")
+    go = threading.Event()
+    a = make(t, lambda cancel: go.wait(5) and click(1), DONE)
+    task = a.submit("finish the job")
+    until(lambda: a.model.prompts)
+    a.handle(Event("partial", {"text": "okay"}))
+    go.set()
+    until(lambda: a.state == "confirming")
+    a.handle(Event("final", {"text": "okay", "ms": 5}))
+    time.sleep(0.1)
+    assert a.state == "confirming" and not t.did
+    a.handle(Event("partial", {"text": "yes"}))
+    a.handle(Event("final", {"text": "yes", "ms": 5}))
+    finish(task, "done")
+    assert t.did == ["Send"]
+
+
+def test_pausing_right_after_yes_takes_it_back(make):
+    for _ in range(10):
+        t, a, task = asking(make, "Send")
+        a.handle(Event("final", {"text": "yes"}))
+        a.handle(Event("ptt", {"down": True}))
+        time.sleep(0.03)
+        held = list(t.did)
+        time.sleep(0.03)
+        assert t.did == held  # nothing starts while the key is held
+        a.submit("stop")
+
+
+def test_time_does_not_run_out_while_the_user_answers(make):
+    t, a, task = asking(make, "Send", confirm_timeout=0.2)
+    a.handle(Event("ptt", {"down": True}))
+    time.sleep(0.4)
+    a.handle(Event("final", {"text": "yes"}))
+    finish(task, "done")
+    assert t.did == ["Send"]
+
+
+def test_a_late_yes_is_not_a_request(make):
+    a = make(FakeTarget("Send"))
+    assert a.submit("yes") is None and a.submit("no") is None and not a.model.prompts
+    assert a.submit("send it") is not None
+
+
+def test_a_screen_without_a_window_is_not_a_failure(make):
+    t = FakeTarget()
+
+    def no_window(*a):
+        raise ActionError("no_window")
+
+    t.shot = no_window
+    t.open_app = lambda name: t.labels.append(name)
+    a = make(t, {"left": "x", "steps": [{"do": "open_app", "text": "Safari"}]}, DONE)
+    finish(a.submit("open Safari"), "done")
+    assert t.labels == ["Safari"]
+
+
+def test_look_judges_what_is_there_after_looking(make):
+    from PIL import Image
+
+    from voice_cua.types import Shot
+
+    t = FakeTarget("Loading")
+    real = t.observe
+    t.observe = lambda: replace(real(), complete=False)
+    t.shot = lambda *a: Shot(Image.new("RGB", (80, 20)), (0, 0, 80, 20))
+    a = make(t, {"left": "x", "look": "the yellow button", "do": "click"}, DONE)
+
+    def ground(*args, **kw):
+        t.labels = ["Buy now"]
+        return 0.5, 0.5
+
+    a.model.ground = ground
+    a.submit("press the yellow button")
+    until(lambda: len(a.model.prompts) > 1)
+    assert not t.did and "the screen changed meanwhile" in a.model.prompts[1]
+
+
+def test_an_unanswered_press_is_not_repeated_blindly(make):
+    t = FakeTarget("Send")
+    t.press = lambda obs, e: True
+    a = make(t, click(1), *[DONE] * 6)
+    task = a.submit("send it")
+    until(lambda: a.state == "confirming")
+    a.submit("yes")
+    finish(task, "failed")
+    assert "check before trying again" in task.result
+    assert "do not repeat it" in a.model.prompts[1] and task.agreed
+
+
+def test_a_dead_helper_is_reported_when_idle(make):
+    a, said = make(FakeTarget()), []
+    a.log = said.append
+    a.handle(Event("stop", {"why": "helper_exited"}))
+    assert "Restart" in said[0]
+
+
+def test_nothing_builds_on_an_unanswered_press(make):
+    t = FakeTarget("New note")
+    t.press = lambda obs, e: True
+    a = make(t, {"left": "x", "steps": [{"do": "click", "id": 1}, {"do": "key", "text": "cmd+a"}]}, DONE)
+    finish(a.submit("make a note"), "done")
+    assert not t.did
+
+
+@pytest.mark.parametrize("text", ["do not disturb", "don't let the screen sleep", "no sound please, mute it"])
+def test_requests_that_start_like_a_no(make, text):
+    assert make(FakeTarget("One")).submit(text) is not None
+
+
+def test_a_yes_still_counts_when_the_other_button_is_gone(make):
+    rows = ["Ann", "Bob"]
+
+    def observe():
+        els = []
+        for i, n in enumerate(rows):
+            els += [Element(2 * i, "text", n, "", (0, i * 30, 80, 20)),
+                    Element(2 * i + 1, "button", "Delete", "", (100, i * 30, 80, 20), pressable=True)]
+        return Observation(0, "App", "W", (0, 0, 800, 600), els)
+
+    t = FakeTarget()
+    t.observe = observe
+    t.press = lambda obs, e: rows.remove(next(x.label for x in obs.elements if x.frame[1] == e.frame[1]))
+    a = make(t, click(2), click(2), DONE)
+    task = a.submit("delete both Ann and Bob")
+    for left in (1, 0):
+        until(lambda: a.state == "confirming")
+        a.submit("yes")
+        until(lambda n=left: len(rows) == n)
+    finish(task, "done")
+
+
+def test_a_clock_in_the_title_does_not_block_looking(make):
+    from PIL import Image
+
+    from voice_cua.types import Shot
+
+    t = FakeTarget("Map")
+    real, n = t.observe, iter(range(9999))
+    t.observe = lambda: replace(real(), complete=False, window=f"Timer 0:{next(n)}")
+    t.shot = lambda *a: Shot(Image.new("RGB", (80, 20)), (0, 0, 80, 20))
+    t.click = lambda x, y, **k: t._go("click")
+    a = make(t, {"left": "x", "look": "the star", "do": "double_click"}, DONE)
+    a.model.ground = lambda *args, **kw: (0.5, 0.5)
+    finish(a.submit("open the star"), "done")
+    assert t.did == ["click"]
+
+
+def test_added_words_do_not_hide_that_it_was_sent(make):
+    t, said = FakeTarget("Send"), []
+    a = make(t, click(1), slow, click(1), DONE)
+    a.log = said.append
+    a.submit("send it to Bob")
+    until(lambda: a.state == "confirming")
+    a.submit("yes")
+    until(lambda: len(a.model.prompts) == 2)
+    a.submit("and be quick")
+    until(lambda: a.state == "confirming")
+    assert "again, after" in said[-1]
+
+
+def test_stops_at_a_step_nobody_asked_for(make):
+    t = FakeTarget("Learn more", "Subscribe")
+    a = make(t, click(1), click(2), {"left": "nothing", "done": "The page is open."})
+    a.model.uncalled = lambda step: "Subscribe" in step
+    task = finish(a.submit("open the information page"), "done")
+    assert t.did == ["Learn more"] and task.result == "The page is open."
+    assert "left out" in task.history[-1] and "left out" not in a.model.prompts[-1]
+
+
+def test_stops_in_the_middle_of_a_plan(make):
+    t = FakeTarget("Song", "Next")
+    t.press = lambda obs, e: (t._go(e.label), t.values.update(Song="playing"))
+    a = make(t, click(1, 2), DONE)
+    a.model.uncalled = lambda step: "Next" in step
+    finish(a.submit("play the song"), "done")
+    assert t.did == ["Song"]
+
+
+def test_the_first_step_is_never_left_out(make):
+    t = FakeTarget("One")
+    a = make(t, click(1), DONE)
+    a.model.uncalled = lambda step: True
+    finish(a.submit("press one"), "done")
+    assert t.did == ["One"]
+
+
+def test_a_wrong_idea_does_not_end_the_task(make):
+    t = FakeTarget("Department", "Message", "Newsletter")
+    a = make(t, click(1), click(2), click(3), DONE)
+    a.model.uncalled = lambda step: "Message" in step
+    finish(a.submit("set the department and tick the newsletter"), "done")
+    assert t.did == ["Department", "Newsletter"]
+
+
+def test_two_steps_nobody_asked_for_end_the_task(make):
+    t = FakeTarget("Learn more", "Subscribe", "Share")
+    a = make(t, click(1), click(2), click(3), DONE)
+    a.model.uncalled = lambda step: "Learn more" not in step
+    finish(a.submit("open the information page"), "done")
+    assert t.did == ["Learn more"] and len(a.model.prompts) == 4
+
+
+def test_what_was_left_out_is_reported(make):
+    t = FakeTarget("Learn more", "Subscribe", "Share")
+    a = make(t, click(1), click(2), click(3), DONE)
+    a.model.uncalled = lambda step: "Learn more" not in step
+    task = finish(a.submit("open the information page"), "done")
+    assert "I left out" in task.result and "Share" in task.result
+
+
+def test_a_failed_step_is_not_forgotten_when_another_is_left_out(make):
+    t = FakeTarget("Edit", "Save", "Newsletter")
+    t.press = lambda obs, e: (t.did.append(e.label), e.label == "Edit" and t._go(e.label))[0]
+    a = make(t, click(1), click(2), click(3), *[DONE] * 8)
+    a.model.uncalled = lambda step: "Newsletter" in step
+    finish(a.submit("edit it and save"), "failed")
+
+
+def test_a_rejected_claim_is_not_evidence_and_reopens_the_menu(make):
+    t = FakeTarget("One", "Bad", "Worse")
+    claim = {"left": "nothing", "done": "The total is 4711."}
+    a = make(t, click(1), click(2), click(3), claim, claim, DONE)
+    a.model.uncalled = lambda step: "One" not in step
+    task = finish(a.submit("press one"), "done")
+    assert "4711" not in task.result
+
+
+def test_go_ahead_answers_a_question_about_a_step(make):
+    t = FakeTarget("One", "Bad")
+    a = make(t, click(1), click(2), {"left": "x", "ask": "Should I press Bad?"}, click(2), DONE)
+    a.model.uncalled = lambda step: "Bad" in step
+    task = a.submit("press one")
+    until(lambda: a.state == "paused")
+    a.submit("go ahead")
+    finish(task, "done")
+    assert t.did == ["One", "Bad"]
+
+
+def test_a_requested_risky_step_is_asked_about_not_left_out(make):
+    t = FakeTarget("Open cart", "Delete item")
+    a = make(t, click(1), click(2), DONE)
+    a.model.uncalled = lambda step: True
+    task = a.submit("open the cart then delete the item")
+    until(lambda: a.state == "confirming")
+    a.submit("yes")
+    finish(task, "done")
+    assert t.did == ["Open cart", "Delete item"]
+
+
+def test_the_first_step_after_a_correction_is_not_left_out(make):
+    t = FakeTarget("One", "Other")
+    a = make(t, click(1), {"left": "x", "ask": "Is that right?"}, click(2), DONE)
+    a.model.uncalled = lambda step: "Other" in step
+    task = a.submit("press one")
+    until(lambda: a.state == "paused")
+    a.submit("no, the other one")
+    finish(task, "done")
+    assert t.did == ["One", "Other"]
+
+
+def test_a_question_is_left_to_look_around(make):
+    t = FakeTarget("Sort by", "Price")
+    a = make(t, click(1), click(2), DONE)
+    a.model.uncalled = lambda step: True
+    finish(a.submit("what is the most expensive product"), "done")
+    assert t.did == ["Sort by", "Price"]
+
+
+@pytest.mark.parametrize("role,outcome", [("link", "done"), ("button", "failed")])
+def test_a_link_to_the_open_page_does_not_spoil_the_report(make, role, outcome):
+    t = FakeTarget("Protocols", "Same", role=role)
+    t.press = lambda obs, e: (t.did.append(e.label), e.label == "Protocols" and t._go(e.label))[0]
+    finish(make(t, click(1), click(2), *[DONE] * 8).submit("go to the protocols page"), outcome)
+
+
+def test_a_look_that_is_left_out_does_not_allow_blind_keys(make):
+    t = FakeTarget("Start")
+    t.press = lambda obs, e: (t._go(e.label), setattr(t, "labels", []))
+    t.shot = lambda *a: SimpleNamespace(image=None)
+    a = make(t, click(1), {"left": "x", "look": "red star", "do": "click"}, *[DONE] * 6)
+    a.model.uncalled = lambda step: True
+    finish(a.submit("start it"), "done")
+    assert '"key"' not in json.dumps(a.model.rules[2])
+
+
+def test_written_is_not_sent(make):
+    t = FakeTarget("field Reply", "Send")
+    t.press = lambda obs, e: (t._go(e.label), t.values.clear())[0]
+    a = make(t, {"left": "x", "steps": [{"do": "fill", "id": 1, "text": "On my way"}]},
+             {"left": "nothing", "done": "I sent it."}, click(2), {"left": "nothing", "done": "I sent it."})
+    task = a.submit("reply to Nina saying on my way and send it")
+    until(lambda: a.state == "confirming")
+    a.submit("yes")
+    finish(task, "done")
+    assert t.did == ["field Reply=On my way", "Send"]
+
+
+def test_never_claims_an_unsent_message(make):
+    t = FakeTarget("field Reply", "Send")
+    a = make(t, {"left": "x", "steps": [{"do": "fill", "id": 1, "text": "On my way"}]},
+             *[{"left": "nothing", "done": "I sent it."}] * 6)
+    task = finish(a.submit("reply to Nina saying on my way and send it"), "failed")
+    assert "could not confirm that it was sent" in task.result
+
+
+def test_a_forbidden_step_is_not_claimed(make):
+    t = FakeTarget("field Reply", "Send")
+    a = make(t, {"left": "x", "steps": [{"do": "fill", "id": 1, "text": "Hi"}]},
+             {"left": "nothing", "done": "The reply was sent."}, {"left": "nothing", "done": "The reply is written."})
+    task = finish(a.submit("write a reply saying hi but do not send it"), "done")
+    assert task.result == "The reply is written."
+
+
+def test_a_step_the_user_did_themselves_counts(make):
+    t = FakeTarget("field Reply", "Send")
+    a = make(t, {"left": "x", "steps": [{"do": "fill", "id": 1, "text": "Hi"}]}, slow, DONE)
+    task = a.submit("reply to Nina saying hi and send it")
+    until(lambda: t.did and a.model.prompts[1:])
+    a.handle(Event("takeover", {}))
+    a.submit("I sent it myself, continue")
+    finish(task, "done")
+    assert t.did == ["field Reply=Hi"]
+
+
+def test_only_part_of_it_is_reported(make):
+    t = FakeTarget("Delete dog", "Home")
+    a = make(t, click(1), *[DONE] * 3)
+    task = a.submit("delete two photos")
+    until(lambda: a.state == "confirming")
+    a.submit("yes")
+    finish(task, "done")
+    assert "only saw 1 of 2 being deleted" in task.result
+
+
+def test_a_form_that_refuses_is_not_sent(make):
+    t = FakeTarget("Send")
+    t.press = lambda obs, e: (t._go(e.label), setattr(t, "labels", ["Send", "Email is required"]))[0]
+    a = make(t, click(1), *[DONE] * 6)
+    task = a.submit("send the contact form")
+    until(lambda: a.state == "confirming")
+    a.submit("yes")
+    t.role = "text"
+    finish(task, "failed")
+
+
+def test_a_named_control_is_not_left_out(make):
+    t = FakeTarget("Desktop alerts", "Email alerts")
+    a = make(t, click(1), click(2), click(2), DONE)
+    a.model.uncalled = lambda step: True
+    finish(a.submit("turn off email alerts and turn on desktop alerts"), "done")
+    assert t.did == ["Desktop alerts", "Email alerts"]  # once each
+
+
+def switches(*labels):
+    """A settings page with switches and a Save button, which remembers what was on when it was saved."""
+    t = FakeTarget(*labels, "Save")
+    t.on, t.saved = {x: False for x in labels}, []
+
+    def observe():
+        els = [Element(i, "checkbox" if n in t.on else "button", n, "checked" if t.on.get(n) else "not checked"
+                       if n in t.on else "", (0, i * 30, 80, 20), pressable=True) for i, n in enumerate(t.labels)]
+        return Observation(t.tick, "App", "Settings", (0, 0, 800, 600), els + [
+            Element(9, "text", f"Saved {len(t.saved)}" if t.saved else "Edit", "", (0, 300, 80, 20))])
+
+    def press(obs, e):
+        t._go(e.label)
+        if e.label in t.on:
+            t.on[e.label] = not t.on[e.label]
+        else:
+            t.saved.append(dict(t.on))
+
+    t.observe, t.press = observe, press
+    return t
+
+
+ALERTS = "turn on email alerts, turn on desktop alerts, then save"
+
+
+def test_a_skipped_switch_is_caught_before_saving(make):
+    t = switches("Email alerts", "Desktop alerts")
+    a = make(t, click(2), click(3), click(1), click(3), DONE)
+    finish(a.submit(ALERTS), "done")
+    assert t.did == ["Desktop alerts", "Email alerts", "Save"] and all(t.saved[-1].values())
+
+
+def test_a_switch_that_is_already_right_is_mentioned_once(make):
+    t = switches("Email alerts", "Desktop alerts")
+    t.on["Email alerts"] = True
+    a = make(t, click(2), click(3), click(3), DONE)
+    finish(a.submit(ALERTS), "done")
+    assert t.did == ["Desktop alerts", "Save"]
+
+
+def test_a_change_after_saving_is_saved_again(make):
+    t = switches("Email alerts", "Desktop alerts")
+    a = make(t, click(2), click(3), click(3), click(1), DONE, click(3), DONE)
+    finish(a.submit(ALERTS), "done")
+    assert t.did == ["Desktop alerts", "Save", "Email alerts", "Save"] and all(t.saved[-1].values())
+
+
+def test_other_switches_are_not_mentioned(make):
+    t = switches("Email alerts", "Sounds")
+    finish(make(t, click(1), click(3), DONE).submit("turn on email alerts and save"), "done")
+    assert t.did == ["Email alerts", "Save"]
+
+
+def slots():
+    """A list of times, where taking another one replaces the first and nothing says "booked" in known words."""
+    t = FakeTarget("Reserve 5:10", "Reserve 5:20", "Reserve 5:30")
+    t.mine = None
+
+    def observe():
+        els = [Element(i, "button", n, "", (0, i * 30, 80, 20), pressable=True) for i, n in enumerate(t.labels)
+               if n != t.mine]
+        said = [Element(9, "text", f"{t.mine[8:]} is yours", "", (0, 300, 80, 20))] if t.mine else []
+        return Observation(t.tick, "App", "Evening", (0, 0, 800, 600), els + said)
+
+    def press(obs, e):
+        t._go(e.label)
+        t.mine = e.label
+
+    t.observe, t.press = observe, press
+    return t
+
+
+def test_an_unclear_booking_is_not_made_twice(make):
+    t = slots()
+    a = make(t, click(2), DONE, click(1), click(2), DONE)
+    task = a.submit("book the 5:20 slot")
+    until(lambda: a.state == "confirming")
+    a.submit("yes")
+    finish(task, "failed")
+    assert t.did == ["Reserve 5:20"] and 'pressed "Reserve 5:20"' in task.result and "check" in task.result
+
+
+def test_another_of_the_same_kind_is_asked_about_as_a_repeat(make):
+    t = slots()
+    lines = []
+    a = make(t, click(2), click(1), DONE)
+    a.log = lines.append
+    task = a.submit("book the 5:20 slot")
+    until(lambda: a.state == "confirming")
+    a.submit("yes")
+    until(lambda: a.state == "confirming" and t.did)
+    assert any(" again, after " in x for x in lines)
+    a.submit("no")
+    finish(task, "declined")
+    assert t.did == ["Reserve 5:20"]
+
+
+def test_a_second_question_on_the_page_is_still_answered(make):
+    t = FakeTarget("Retract")
+
+    def press(obs, e):
+        t._go(e.label)
+        t.labels = {"Retract": ["Leave it", "Cancel", "Retract for everyone"]}.get(e.label, ["Home"])
+
+    t.press = press
+    a = make(t, click(1), DONE, click(3), *[DONE] * 4)
+    task = a.submit("delete my message")
+    for n in (0, 1):
+        until(lambda n=n: a.state == "confirming" and len(t.did) == n)
+        a.submit("yes")
+    finish(task, "failed")  # it was done, but nothing on screen says so
+    assert t.did == ["Retract", "Retract for everyone"] and "Retract for everyone" in task.result
+
+
+def test_a_form_that_was_not_accepted_can_be_sent_after_a_change(make):
+    t = FakeTarget("field Words", "field Name", "Publish")
+    t.ok = False
+
+    def observe():
+        els = [Element(i, "textfield" if n.startswith("field") else "button", n, t.values.get(n, ""), (0, i * 30, 80, 20),
+                       pressable=not n.startswith("field"), editable=n.startswith("field")) for i, n in enumerate(t.labels)]
+        said = "Your review was published." if t.ok else "It needs a name and a few words." if "Publish" in t.did else "Hi"
+        return Observation(t.tick, "App", "Reviews", (0, 0, 800, 600), els + [Element(9, "text", said, "", (0, 300, 9, 9))])
+
+    def press(obs, e):
+        t._go(e.label)
+        if len(t.values) == 2:
+            t.ok = True
+            t.values.clear()
+
+    t.observe, t.press = observe, press
+
+    def fill(i, text):
+        return {"left": "x", "steps": [{"do": "fill", "id": i, "text": text}]}
+
+    a = make(t, fill(1, "lovely"), click(3), fill(2, "Robin"), click(3), DONE)
+    task = a.submit("publish a review saying lovely")
+    for n in (1, 2):
+        until(lambda n=n: a.state == "confirming" and t.did.count("Publish") == n - 1)
+        a.submit("yes")
+    finish(task, "done")
+    assert t.did.count("Publish") == 2 and t.ok
+
+
+def test_pressing_a_finished_save_again_does_not_block_the_report(make):
+    t = FakeTarget("Roadworks", "Save", role="button")
+    real = t.press
+    t.press = lambda obs, e: t.did.append(e.label) if e.label in t.did else real(obs, e)
+    a = make(t, click(1), click(2), click(2), DONE)
+    finish(a.submit("turn on roadworks and save"), "done")
+
+
+def pages(**screens):
+    """An app in which each button leads to a screen: {"Checkout": ["field Address", "Continue"]}."""
+    t = FakeTarget(*screens.pop("start"))
+    t.role = "button"
+    real = t.observe
+
+    def observe():
+        o = real()
+        for i, e in enumerate(o.elements):
+            if e.label.startswith("say "):
+                o.elements[i] = Element(i, "text", e.label[4:], "", e.frame)
+        return o
+
+    def press(obs, e):
+        t._go(e.label)
+        if e.label in screens["go"]:
+            t.labels = screens["go"][e.label]
+            t.values = {}
+
+    t.observe, t.press = observe, press
+    return t
+
+
+def fill(i, text="hello"):
+    return {"left": "x", "steps": [{"do": "fill", "id": i, "text": text}]}
+
+
+def run_with_yes(a, request):
+    task = a.submit(request)
+    end = time.monotonic() + 10
+    while not task.finished.wait(0.01):
+        assert time.monotonic() < end, "did not finish"
+        if a.state == "confirming" and a._answer is None:
+            a.submit("yes")
+    return task
+
+
+FLOWS = {
+    # a detour through a page with an unknown name
+    "email sam hello": (dict(start=["Pigeonholes"], go={"Pigeonholes": ["Compose"], "Compose": ["field Body", "Send"],
+                                                    "Send": ["say Message sent", "Compose"]}),
+                        [click(1), DONE, click(1), fill(1), click(2), DONE], "Send"),
+    # a form behind a button that asks
+    "send a message saying hi": (dict(start=["Contact"], go={"Contact": ["field Name", "field Note", "Cancel", "Submit"],
+                                                              "Submit": ["say Message sent"]}),
+                                 [click(1), fill(1), DONE, fill(2), click(4), DONE], "Submit"),
+    "buy the lamp": (dict(start=["Checkout"], go={"Checkout": ["field Address", "Continue"], "Continue": ["Place order"],
+                                                  "Place order": ["say Order placed"]}),
+                     [click(1), DONE, fill(1), click(2), click(1), DONE], "Place order"),
+    # a cookie banner is not the step that was asked for
+    "email sam a hello": (dict(start=["Accept all cookies"], go={"Accept all cookies": ["Compose"], "Compose": [
+        "field To", "field Body", "Send"], "Send": ["say Message sent"]}),
+        [click(1), click(1), fill(1), DONE, fill(2), click(3), DONE], "Send"),
+    # a page that loads slowly
+    "send a message saying hey": (dict(start=["Contact"], go={"Contact": ["say Loading", "More"], "More": [
+        "field Name", "Submit"], "Submit": ["say Message sent"]}),
+        [click(1), click(2), fill(1), DONE, click(2), DONE], "Submit"),
+    # an offer beside the success
+    "book a room": (dict(start=["Book now"], go={"Book now": ["say Booking confirmed", "No thanks", "Add insurance"]}),
+                    [click(1), DONE], "Book now"),
+    # success, with new buttons beside it
+    "book the room": (dict(start=["Book now"], go={"Book now": ["say Booking confirmed", "Close", "Track booking",
+                                                                 "Invite friends"]}),
+                      [click(1), DONE], "Book now"),
+}
+
+
+@pytest.mark.parametrize("request_", FLOWS)
+def test_an_early_done_does_not_end_a_longer_task(make, request_):
+    screens, replies, last = FLOWS[request_]
+    t = pages(**screens)
+    task = run_with_yes(make(t, *replies), request_)
+    assert task.outcome == "done" and t.did[-1] == last, (task.outcome, task.result, t.did, task.history)
+
+
+def test_the_second_half_is_done_and_the_unclear_first_half_reported(make):
+    t = pages(start=["Reserve 5:20", "Compose"], go={
+        "Reserve 5:20": ["say 5:20 is yours", "Compose"], "Compose": ["field Body", "Send"],
+        "Send": ["say Message sent", "Compose"]})
+    a = make(t, click(1), DONE, click(2), fill(1), click(2), DONE)
+    task = run_with_yes(a, "book the 5:20 slot and email Sam")
+    assert t.did == ["Reserve 5:20", "Compose", "field Body=hello", "Send"], t.did
+    assert task.outcome == "failed" and "Reserve 5:20" in task.result and "sent" not in task.result
+
+
+def test_a_setting_that_saves_itself_is_saved(make):
+    t = switches("Dark mode")
+    real, press = t.observe, t.press
+    t.press = lambda obs, e: (press(obs, e), t.saved.append(1))
+    t.observe = lambda: replace(real(), elements=[*real().elements[:-1], Element(
+        9, "text", "Changes saved" if t.saved else "Edit", "", (0, 300, 80, 20))])
+    finish(make(t, click(1), *[DONE] * 5).submit("turn on dark mode and save"), "done")
+
+
+@pytest.mark.parametrize("request_,label", [("mark the Acme invoice as paid", None), ("add two lamps to the cart", "Add to cart")])
+def test_a_repeat_that_did_nothing_is_no_proof(make, request_, label):
+    t = FakeTarget(label or "Invoices")
+    real = t.press
+    t.press = lambda obs, e: t.did.append(e.label) if t.did else real(obs, e)
+    t.scroll = lambda d, x=None, y=None: t.did.append(d) if t.did else t._go(d)
+    step = click(1) if label else {"left": "x", "steps": [{"do": "scroll", "text": "down"}]}
+    finish(make(t, step, step, *[DONE] * 8).submit(request_), "failed")
+
+
+def test_an_accepted_form_that_stays_is_not_called_rejected(make):
+    t = pages(start=["field Text", "Submit"], go={"Submit": ["field Text", "Submit", "say Case number 4471"]})
+    press = t.press
+    t.press = lambda obs, e: (lambda kept: (press(obs, e), t.values.update(kept)))(dict(t.values))
+    task = run_with_yes(make(t, fill(1), click(2), DONE), "submit the complaint")
+    assert t.did.count("Submit") == 1 and "not accepted" not in " ".join(task.history)
+    assert task.outcome == "failed" and 'pressed "Submit"' in task.result
+
+
+def test_an_empty_form_was_not_sent(make):
+    t = pages(start=["field Note", "Submit"], go={"Submit": ["field Note", "Submit", "say The note is blank"]})
+    task = run_with_yes(make(t, click(2), *[DONE] * 5), "send the note")
+    assert task.outcome == "failed", task.history
+
+
+@pytest.mark.parametrize("request_,button,after", [
+    ("play slow river", "Slow River", ["say Playing Slow River", "Not now", "Try Premium"]),
+    ("reply to Sam saying ok but don't send it", "Reply", ["field Body", "Cancel", "Send"])])
+def test_an_offer_or_a_new_form_is_no_open_question(make, request_, button, after):
+    t = pages(start=[button], go={button: after})
+    finish(make(t, click(1), *([fill(1)] if "field Body" in after else []), DONE, DONE).submit(request_), "done")
+    assert "Send" not in t.did
+
+
+def test_late_proof_counts(make):
+    t = pages(start=["Reserve 5:20"], go={"Reserve 5:20": ["say Please hold on"]})
+    t.scroll = lambda d, x=None, y=None: (t._go(d), setattr(t, "labels", ["say Your table is booked"]))
+    a = make(t, click(1), {"left": "x", "steps": [{"do": "scroll", "text": "down"}]}, DONE)
+    task = run_with_yes(a, "book the 5:20 slot")
+    assert task.outcome == "done", (task.result, task.history)
+
+
+def test_a_declined_payment_is_not_an_order(make):
+    t = pages(start=["Place order"], go={"Place order": ["say Your card was declined", "say Order number 88121", "Help"]})
+    task = run_with_yes(make(t, click(1), *[DONE] * 6), "buy the lamp")
+    assert task.outcome == "failed"
+
+
+def test_answering_the_page_is_not_a_repeat(make):
+    t = pages(start=["Retract"], go={"Retract": ["say Sure?", "Go back", "Retract for everyone"],
+                                      "Retract for everyone": ["say Message deleted"]})
+    lines = []
+    a = make(t, click(1), click(3), DONE)
+    a.log = lines.append
+    task = run_with_yes(a, "delete my message")
+    assert task.outcome == "done" and t.did == ["Retract", "Retract for everyone"], task.history
+    assert not any(" again, after " in x for x in lines)
+
+
+def form(*buttons, kept=()):
+    t = pages(start=["field Servings", *buttons], go={b: ["say Remembered"] for b in kept})
+    return t
+
+
+def test_a_changed_setting_is_kept(make):
+    t = form("Done", kept=["Done"])
+    a = make(t, fill(1, "6"), DONE, click(2), DONE)
+    a.model.uncalled = lambda step: True  # the stop check does not stand in the way
+    task = a.submit("make my usual servings six")
+    until(lambda: a.state == "confirming")  # nobody knows what "Done" does here
+    a.submit("yes")
+    finish(task, "done")
+    assert t.did == ["field Servings=6", "Done"]
+
+
+def test_a_setting_that_was_not_kept_is_reported(make):
+    task = make(form("Done"), fill(1, "6"), *[DONE] * 3).submit("make my usual servings six")
+    finish(task, "done")
+    assert 'did not press "Done"' in task.result
+
+
+@pytest.mark.parametrize("request_,button", [
+    ("put six as my servings but don't save it", "Save"), ("change my servings to six, I will save it myself", "Save"),
+    ("put six as my servings and let me check it first", "Save"), ("put six as my servings and stop there", "Save"),
+    ("put six as my servings but don't click anything after that", "Done"), ("open the form and put six as my servings", "Submit form")])
+def test_a_form_is_left_alone_when_nobody_asked_to_keep_it(make, request_, button):
+    t = form(button)
+    task = make(t, fill(1, "6"), {"left": "nothing", "done": "I filled in 6."}).submit(request_)
+    finish(task, "done")
+    assert t.did == ["field Servings=6"] and "did not press" not in task.result
+
+
+def test_opening_pages_removes_nothing(make):
+    t = pages(start=["Saved"], go={"Saved": ["Plum cake", "Bin it: Plum cake"], "Plum cake": ["Saved"],
+                                   "Bin it: Plum cake": ["say Plum cake is no longer saved."]})
+    real = t.observe
+
+    def observe():
+        o = real()
+        for e in o.elements:
+            e.role = "link" if e.label in ("Saved", "Plum cake") else e.role
+        return o
+
+    t.observe = observe
+    claim = {"left": "nothing", "done": "The plum cake has been removed."}
+    a = make(t, click(1), click(1), claim, click(1), click(2), claim)
+    a.model.uncalled = lambda step: "Saved" in step  # going back is allowed after the claim was refused
+    task = run_with_yes(a, "take the plum cake out of my saved recipes")
+    assert task.outcome == "done" and t.did[-1] == "Bin it: Plum cake", (task.result, task.history)
+
+
+def test_a_change_that_no_word_list_knows_is_not_believed_after_only_opening_pages(make):
+    t = pages(start=["Garage"], go={"Garage": ["Bike", "Swap"]})
+    t.role = "link"
+    claim = {"left": "nothing", "done": "The bike has been moved to the shed."}
+    task = run_with_yes(make(t, click(1), *[claim] * 5), "move the bike to the shed")
+    assert task.outcome == "failed" and t.did == ["Garage"]
+
+
+def test_save_needs_no_question_but_add_has_already_kept_it(make):
+    t = form("Save", kept=["Save"])
+    finish(make(t, fill(1, "6"), DONE, click(2), DONE).submit("make my usual servings six"), "done")
+    assert t.did[-1] == "Save"
+    t = pages(start=["field New task", "Add", "Done"], go={"Add": ["field New task", "Add", "Done", "say Call mum"]})
+    finish(make(t, fill(1, "call mum"), click(2), DONE).submit("add call mum to my tasks"), "done")
+    assert t.did[-1] == "Add"
+
+
+def test_typed_text_counts_as_a_change(make):
+    t = form("Done")
+    real = t.observe
+    t.observe = lambda: (lambda o: (setattr(o.elements[0], "focused", True), o)[1])(real())
+    a = make(t, {"left": "x", "steps": [{"do": "type", "text": "6"}]}, *[DONE] * 3)
+    task = a.submit("make my usual servings six")
+    finish(task, "done")
+    assert 'did not press "Done"' in task.result
+
+
+def test_success_beside_no_payment_required(make):
+    t = pages(start=["Book now"], go={"Book now": ["say Booking confirmed", "say No payment required today", "Book now"]})
+    task = run_with_yes(make(t, click(1), DONE, DONE), "book the room")
+    assert task.outcome == "done" and t.did == ["Book now"], task.history
+
+
+def test_no_longer_in_stock_is_not_removed(make):
+    t = pages(start=["Lamp"], go={"Lamp": ["say No longer in stock", "Remove"]})
+    t.role = "link"
+    assert run_with_yes(make(t, click(1), *[DONE] * 6), "remove the lamp from my basket").outcome == "failed"
+
+
+@pytest.mark.parametrize("request_,report", [
+    ("tell me my order status", "Your order has been shipped."), ("has my order been shipped", "Yes, it has been shipped."),
+    ("read me the update about the office move", "The move has been delayed."),
+    ("turn on email alerts", "Email alerts have already been turned on.")])
+def test_correct_answers_after_only_looking(make, request_, report):
+    t = pages(start=["Page"], go={"Page": ["say Hello", "Not now", "Try Premium"]})
+    t.role = "link"
+    finish(make(t, click(1), {"left": "nothing", "done": report}).submit(request_), "done")
+
+
+@pytest.mark.parametrize("report", ["It has been cancelled.", "The class was cancelled.", "Cancelled the spin class."])
+def test_cancelling_takes_more_than_opening_the_calendar(make, report):
+    t = pages(start=["Calendar"], go={"Calendar": ["Spin class"]})
+    finish(make(t, click(1), *[{"left": "nothing", "done": report}] * 5).submit("cancel my spin class"), "failed")
+
+
+@pytest.mark.parametrize("here,went", [("Send", ["To Priya"]), ("Print", ["To Priya", "To Osei"])])
+def test_other_links_are_only_tried_while_the_step_is_not_on_this_page(make, here, went):
+    t = FakeTarget("To Priya", "To Osei", role="link")
+
+    def observe():
+        obs = FakeTarget.observe(t)
+        return replace(obs, elements=[*obs.elements, Element(9, "button", here, "", (0, 300, 80, 20), pressable=True)])
+
+    t.observe = observe
+    a = make(t, click(1), click(2), {"left": "x", "ask": "Which one?"})
+    a.model.uncalled = lambda step: "Osei" in step
+    a.submit("open my draft to Priya and send it")
+    until(lambda: a.state != "thinking" and len(a.model.prompts) >= 3)
+    assert t.did == went
+
+
+INVOICE = {"start": ["Email to client", "Mark as paid"], "go": {
+    "Email to client": ["say Emailed to Harbour Cafe", "Send a reminder", "Mark as paid"],
+    "Send a reminder": ["say Reminder went out", "Send a reminder"]}}
+
+
+@pytest.mark.parametrize("replies", [(DONE, click(2), DONE), (click(2), DONE)])
+def test_nothing_more_is_sent_while_the_first_result_is_unclear(make, replies):
+    t = pages(**INVOICE)
+    task = run_with_yes(make(t, click(1), *replies), "send the draft invoice to Harbour Cafe")
+    assert t.did == ["Email to client"] and task.outcome == "failed", (t.did, task.outcome, task.history)
+    assert 'I pressed "Email to client"' in task.result and "Please check" in task.result
+
+
+def test_a_preview_is_still_sent(make):
+    t = pages(start=["Email to client"], go={"Email to client": ["say Preview", "Send"], "Send": ["say Message sent"]})
+    task = run_with_yes(make(t, click(1), DONE, click(2), DONE), "send the draft invoice to Harbour Cafe")
+    assert t.did == ["Email to client", "Send"] and task.outcome == "done", (t.did, task.result, task.history)
+
+
+def party(most=20, stays=False):
+    """A counter for people that starts at two, then a last page, or the same page as at the start if it `stays`."""
+    t = FakeTarget()
+    t.n, t.booked = 2, None
+
+    def observe():
+        names = ["Your table is reserved."] * (t.booked is not None)
+        if stays or not names:
+            names = ["How many people?", "Fewer", str(t.n), "More", "Next", *names]
+        els = [Element(i, "button" if n in ("Fewer", "More", "Next") else "text", n, "", (i * 60, 40, 50, 20),
+                       pressable=n in ("Fewer", "More", "Next")) for i, n in enumerate(names)]
+        return Observation(t.tick, "App", "Book", (0, 0, 800, 600), els)
+
+    def press(obs, e):
+        t._go(e.label)
+        t.n = min(most, t.n + {"More": 1, "Fewer": -1}.get(e.label, 0))
+        if e.label == "Next":
+            t.booked, t.n = t.n, 2
+
+    t.observe, t.press = observe, press
+    return t
+
+
+@pytest.mark.parametrize("request_,count,replies", [
+    ("book a table for four", 4, [click(4, 5), click(5), click(4), click(5)]),
+    ("book a table for two", 2, [click(4, 5), click(5)]), ("book a table for one", 1, [click(5), click(2), click(5)])])
+def test_a_table_is_booked_for_the_number_asked_for(make, request_, count, replies):
+    t = party()
+    a = make(t, *replies, DONE)
+    a.model.uncalled = lambda step: "More" in step  # the counter is right to press, whatever the model thinks
+    task = run_with_yes(a, request_)
+    assert t.booked == count and task.outcome == "done", (t.did, task.result, task.history)
+
+
+def test_nothing_is_booked_when_the_number_cannot_be_set(make):
+    t = party(most=3)
+    task = run_with_yes(make(t, click(4), *[click(5)] * 9), "book a table for four")
+    assert t.booked is None and task.outcome == "failed" and "number of people to 4" in task.result
+
+
+def test_a_held_back_button_is_no_longer_offered(make):
+    t = party()
+    a = make(t, click(5), click(4), click(4), click(5), DONE)
+    run_with_yes(a, "book a table for four")
+    offered = [json.dumps(r) for r in a.model.rules]
+    assert '"enum": [2, 4, 5]' in offered[0] and '"enum": [4]' in offered[1], offered[:2]
+    assert t.booked == 4
+
+
+def test_a_counter_far_away_is_set_without_giving_up(make):
+    t = party()
+    task = run_with_yes(make(t, click(5), *[click(4)] * 6, click(5), DONE), "book a table for eight")
+    assert t.booked == 8 and task.outcome == "done", (t.did, task.result)
+
+
+def test_a_counter_that_starts_again_does_not_undo_the_booking(make):
+    t = party(stays=True)
+    task = run_with_yes(make(t, click(5), click(4), click(4), click(5), *[DONE] * 4), "book a table for four")
+    assert t.did.count("Next") == 1 and t.booked == 4 and task.outcome == "done", (t.did, task.result, task.history)
+
+
+def test_a_correction_halfway_is_followed(make):
+    t = party()
+
+    def corrected(cancel):
+        threading.Timer(0.05, a.submit, ["no, five"]).start()
+        return slow(cancel)
+
+    a = make(t, click(4), click(4), corrected, click(4), click(5), DONE)
+    run_with_yes(a, "book a table for four")
+    assert t.booked == 5, t.did
+
+
+def test_pointing_at_the_button_waits_too(make):
+    t = party()
+    see = t.observe
+    t.observe = lambda: replace(see(), complete=False)
+    t.shot = lambda *a: SimpleNamespace(image=None, frame=(0, 0, 100, 100))
+    a = make(t, {"left": "x", "look": "blue button on the right", "do": "click"}, click(4), click(4), click(5), DONE)
+    a.model.ground = lambda *a, **k: (2.65, 0.5)
+    run_with_yes(a, "book a table for four")
+    assert t.booked == 4, t.did
+
+
+@pytest.mark.parametrize("label", ["Book a table", "Reserve a table", "Agree and continue", "Confirm location"])
+def test_agreeing_to_an_opening_button_does_not_switch_the_check_off(make, label):
+    t = party()
+    see, press, first = t.observe, t.press, [True]
+
+    def observe():
+        if first:
+            return Observation(t.tick, "App", "Welcome", (0, 0, 800, 600), [Element(0, "button", label, pressable=True)])
+        return see()
+
+    t.observe = observe
+    t.press = lambda obs, e: (first.clear(), t._go(e.label)) if first else press(obs, e)
+    run_with_yes(make(t, click(1), click(5), click(4), click(4), click(5), DONE), "book a table for four")
+    assert t.booked == 4, t.did
+
+
+def seats(go, start):
+    """Pages with a counter that keeps its number: "#" is where [Fewer] n [More] goes."""
+    t = FakeTarget()
+    t.n, t.page, t.booked = 2, start, []
+
+    def observe():
+        names = [x for n in t.page for x in (["Guests", "Fewer", str(t.n), "More"] if n == "#" else [n])]
+        text = [n in ("Guests", str(t.n)) or n.startswith("say ") for n in names]
+        return Observation(t.tick, "App", "Book", (0, 0, 800, 600), [
+            Element(i, "text" if s else "button", n.removeprefix("say "), "",
+                    (i * 60, 40 if n in ("Guests", "Fewer", str(t.n), "More") else 100, 50, 20), pressable=not s)
+            for i, (n, s) in enumerate(zip(names, text, strict=True))])
+
+    def press(obs, e):
+        t._go(e.label)
+        t.n += {"More": 1, "Fewer": -1}.get(e.label, 0)
+        if e.label in go:
+            books, t.page, reset = go[e.label]
+            t.booked += [t.n] * books
+            t.n = 2 if reset else t.n
+
+    t.observe, t.press = observe, press
+    return t
+
+
+def test_an_agreed_choice_on_the_way_does_not_end_the_check(make):
+    t = seats({"Book table": (1, ["say Your table is booked"], 0)}, ["#", "Terrace", "Book table"])
+    run_with_yes(make(t, click(4), click(4), click(5), click(4), click(6), DONE), "book a table for four on the terrace")
+    assert t.booked == [4], t.did
+
+
+def test_a_refused_booking_is_made_again_for_the_right_number(make):
+    sorry = ["#", "say Error: that time is no longer available. Please try again.", "Book table"]
+    t = seats({"Book table": (0, sorry, 1)}, ["#", "Book table"])
+    a = make(t, click(4), click(4), click(5), click(6), DONE)
+    run_with_yes(a, "book a table for four")
+    assert t.did.count("Book table") == 1 and any("set to 2 people" in p for p in a.model.prompts), t.did
+
+
+def test_a_counter_on_the_last_page_does_not_undo_the_booking(make):
+    t = seats({"4 people": (0, ["say Table for 4", "Book table"], 0),
+               "Book table": (1, ["say Your table is booked", "#", "Find a table"], 0)}, ["2 people", "4 people"])
+    task = run_with_yes(make(t, click(2), click(2), *[DONE] * 4), "book a table for four")
+    assert len(t.booked) == 1 and task.outcome == "done", (t.did, task.result, task.history)
+
+
+@pytest.mark.parametrize("says", ["Booked! Table for 4", "Booking successful", "Thank you, see you on Friday", "All done"])
+def test_any_confirmation_ends_the_check_without_a_second_booking(make, says):
+    t = seats({"Book table": (1, [f"say {says}", "#", "Book table"], 1)}, ["#", "Book table"])
+    a = make(t, click(4), click(4), click(5), *[DONE] * 5)
+    task = run_with_yes(a, "book a table for four")
+    assert t.booked == [4] and not any("set to 2 people, but" in h for h in task.history), task.history
+
+
+def test_a_later_time_is_not_a_number_of_people(make):
+    t = seats({"Reserve 8:00 PM": (1, ["say Your table is booked"], 0)}, ["#", "Reserve 7:00 PM", "Reserve 8:00 PM"])
+
+    def corrected(cancel):
+        threading.Timer(0.05, a.submit, ["make it eight"]).start()
+        return slow(cancel)
+
+    a = make(t, click(4), click(4), corrected, click(6), DONE)
+    run_with_yes(a, "book a table for four")
+    assert t.booked == [4], t.did
+
+
+def test_yes_to_another_number_is_followed(make):
+    t = seats({"Book table": (1, ["say Your table is booked"], 0)}, ["#", "Book table"])
+    ask = {"left": "x", "ask": "The largest table is for 3. Shall I book for 3?"}
+    a = make(t, click(4), ask, click(5), DONE)
+    task = a.submit("book a table for four")
+    until(lambda: a.state == "paused")
+    a.submit("yes")
+    until(lambda: a.state == "confirming" or t.booked)
+    if not t.booked:
+        a.submit("yes")
+    finish(task, "done")
+    assert t.booked == [3], t.did
+
+
+def test_a_number_set_by_hand_is_kept(make):
+    t = seats({"Next": (1, ["say Your table is booked"], 0)}, ["#", "Next"])
+    a = make(t, click(4), slow, click(5), DONE)
+    task = a.submit("book a table for four")
+    until(lambda: len(a.model.prompts) == 2)
+    a.handle(Event("takeover", {"why": "mouse"}))
+    until(lambda: a.state == "paused")
+    t.n = 5
+    a.submit("continue")
+    until(lambda: a.state == "confirming" or t.booked)
+    if not t.booked:
+        a.submit("yes")
+    finish(task, "done")
+    assert t.booked == [5], t.did
+
+
+def test_the_rest_of_the_request_goes_on_after_a_booking(make):
+    after = ["#", "say Thank you for your reservation!", "Add to calendar"]
+    t = seats({"Book table": (1, after, 1)}, ["#", "Book table"])
+    run_with_yes(make(t, click(4), click(4), click(5), click(6), *[DONE] * 5),
+                 "book a table for four and add it to my calendar")
+    assert t.did == ["More", "More", "Book table", "Add to calendar"] and t.booked == [4]
+
+
+def test_the_number_can_be_a_button_of_its_own(make):
+    t = seats({"4": (0, ["#", "say Table for 4", "Reserve"], 0), "Reserve": (1, ["say Your table is booked"], 0)},
+              ["#", "4", "Reserve"])
+    run_with_yes(make(t, click(5), click(6), DONE), "book a table for four")
+    assert t.did == ["4", "Reserve"]
+
+
+def test_a_button_that_does_not_count_ends_in_a_question(make):
+    t = seats({}, ["#", "Book table"])
+    see, press = t.observe, t.press
+    t.observe = lambda: replace(see(), elements=[*see().elements, Element(9, "text", f"Session ends in {99 - t.tick} s")])
+    t.press = lambda obs, e: press(obs, replace(e, label="inert"))
+    a = make(t, *[click(4)] * 20)
+    a.submit("book a table for four")
+    until(lambda: a.state == "paused")
+    assert len(t.did) < 14
+
+
+BOOKED = {"left": "nothing", "done": "The table for six is now booked."}
+
+
+def last_page():
+    return pages(start=["Next"], go={"Next": ["say Any requests?", "field Requests", "Finish"],
+                                     "Finish": ["say Your table is reserved."]})
+
+
+@pytest.mark.parametrize("request_", ["I need a table for six", "we'd like a table for six", "table for six please"])
+def test_needing_a_table_is_not_done_before_it_is_booked(make, request_):
+    t = last_page()
+    a = make(t, click(1), BOOKED, click(3), BOOKED)
+    a.model.uncalled = lambda step: "Finish" in step or "Requests" in step  # it has to be pressed all the same
+    task = run_with_yes(a, request_)
+    assert t.did == ["Next", "Finish"] and task.outcome == "done", (t.did, task.result, task.history)
+
+
+def test_a_booking_in_other_words_is_not_called_unmentioned(make):
+    t = pages(start=["Book table"], go={"Book table": ["say Your table is booked"]})
+    a = make(t, click(1), BOOKED)
+    said = []
+    a.log = said.append
+    run_with_yes(a, "I need a table for six")
+    assert t.did == ["Book table"] and not any("did not mention" in x for x in said), said
+
+
+def test_booked_is_not_believed_when_the_request_was_not_understood(make):
+    t = last_page()
+    task = run_with_yes(make(t, click(1), *[BOOKED] * 6), "find us a table for six")
+    assert t.did == ["Next"] and task.outcome == "failed" and "anything was booked" in task.result, task.result
+
+
+def test_booked_is_believed_after_a_step_the_user_agreed_to(make):
+    t = pages(start=["Reserve 5:20"], go={"Reserve 5:20": ["say 5:20 is yours"]})
+    task = run_with_yes(make(t, click(1), BOOKED), "find us a table for six")
+    assert t.did == ["Reserve 5:20"] and task.outcome == "done", (task.result, task.history)
+
+
+@pytest.mark.parametrize("first", ["Check availability", "Terrace", "6 people", "Use my location"])
+def test_a_yes_to_another_step_does_not_make_booked_true(make, first):
+    t = pages(start=[first], go={first: ["say Any requests?", "field Requests", "Finish"]})
+    task = run_with_yes(make(t, click(1), *[BOOKED] * 6), "find us a table for six")
+    assert t.did == [first] and task.outcome == "failed", (task.result, task.history)
+
+
+def test_a_meeting_may_be_called_booked(make):
+    t = pages(start=["New event"], go={"New event": ["field Title", "Save"], "Save": ["say Friday", "Meeting"]})
+    replies = [click(1), fill(1), click(2), {"left": "x", "done": "The meeting with Anna is booked for tomorrow."}]
+    assert run_with_yes(make(t, *replies), "schedule a meeting with Anna tomorrow").outcome == "done"
+
+
+def test_saying_the_need_again_does_not_book_twice(make):
+    t = pages(start=["Book table"], go={"Book table": ["say Your table is booked", "Book table", "Close"]})
+    ask = {"left": "x", "ask": "Anything else?"}
+    a = make(t, click(1), ask, *[BOOKED] * 5)
+    task = a.submit("I need a table for six")
+    end = time.monotonic() + 10
+    while not task.finished.wait(0.01) and time.monotonic() < end:
+        if a.state == "confirming" and a._answer is None:
+            a.submit("yes")
+        elif a.state == "paused":
+            a.submit("we need a table by the window")
+    assert t.did == ["Book table"] and task.outcome == "done", (t.did, task.result, task.history)
+
+
+def test_what_is_left_out_twice_is_not_offered_again(make):
+    t = last_page()
+    t.labels = ["field Name", "Next"]
+    a = make(t, fill(1), click(2), *[click(2), BOOKED] * 2, click(3), BOOKED)
+    a.model.uncalled = lambda step: "Requests" in step
+    task = run_with_yes(a, "I need a table for six")
+    assert t.did[1:] == ["Next", "Finish"] and task.outcome == "done", (t.did, task.result, task.history)
+    first, second = json.dumps(a.model.rules[4]), json.dumps(a.model.rules[6])  # after each refused "done"
+    assert '"enum": [2, 3]' in first and '"enum": [2, 3]' not in second and '"enum": [3]' in second
+
+
+def test_no_tables_left_is_an_answer(make):
+    t = pages(start=["Search"], go={"Search": ["say No tables left tonight"]})
+    replies = [click(1), {"left": "x", "done": "There are no tables left tonight."}]
+    assert run_with_yes(make(t, *replies), "can we get a table for six tonight").outcome == "done"
+    t = pages(start=["Accept all cookies"], go={"Accept all cookies": ["Check availability"],
+                                                "Check availability": ["say Sorry"]})
+    replies = [click(1), click(1), {"left": "x", "done": "There is no availability tonight."}]
+    assert run_with_yes(make(t, *replies), "can we get a table for six tonight").outcome == "done"
+
+
+@pytest.mark.parametrize("says", [BOOKED["done"], "The form is filled in with the full name and six people.",
+                                  "The terrace is full, so I selected a table inside for six.",
+                                  "No table was free on the terrace, so a table inside was chosen."])
+def test_an_open_form_is_not_an_answer(make, says):
+    replies = [{"left": "x", "done": says}] * 6
+    assert run_with_yes(make(last_page(), click(1), *replies), "I need a table for six tonight").outcome == "failed"
+
+
+def test_a_footer_is_no_confirmation(make):
+    t = pages(start=["Next"], go={"Next": ["field Name", "Finish", "say © The Corner Table. All rights reserved."]})
+    assert run_with_yes(make(t, click(1), *[BOOKED] * 6), "find us a table for six").outcome == "failed"
+
+
+def test_a_form_that_loads_late_is_no_booking(make):
+    t = pages(start=["Reserve"], go={"Reserve": ["say Loading"]})
+    t.scroll = lambda *_: setattr(t, "labels", ["field Name", "Finish"]) or t._go("down")
+    a = make(t, click(1), {"left": "x", "steps": [{"do": "scroll", "text": "down"}]}, *[BOOKED] * 6)
+    task = run_with_yes(a, "find us a table for six")
+    assert t.did == ["Reserve", "down"] and task.outcome == "failed", (t.did, task.result, task.history)
+
+
+def test_what_was_left_out_comes_back_when_the_user_or_the_form_needs_it(make):
+    for ask in (True, False):
+        t = pages(start=["field Phone", "field Name", "Send"], go={"Send": ["say Message sent"]})
+        press = t.press
+        t.press = lambda obs, e, t=t, press=press: press(obs, e) if t.values.get("field Name") else t._go("empty")
+        real = t.observe
+        t.observe = lambda real=real, t=t: replace(real(), window="Form")
+        between = {"left": "x", "ask": "Which name?"} if ask else click(3)
+        a = make(t, fill(1), *[fill(2), {"left": "x", "done": "It was sent."}] * 2, between, fill(2, "Anna"), click(3),
+                 {"left": "x", "done": "It was sent."})
+        seen = []
+        a.model.uncalled = lambda step, seen=seen: "Name" in step and (seen.append(1) or len(seen) < 3)
+        task = a.submit("send a message to Sam")
+        end = time.monotonic() + 10
+        while not task.finished.wait(0.01) and time.monotonic() < end:
+            if a.state == "confirming" and a._answer is None:
+                a.submit("yes")
+            elif a.state == "paused":
+                a.submit("the name is Anna")
+        assert '"enum": [1, 2]' in json.dumps(a.model.rules[6]), (ask, task.history)
+
+
+@pytest.mark.parametrize("start,later", [(["Reserve"], ["field Name", "Finish"]), (["Terrace", "Reserve"], None), (["Terrace", "Next"], None),
+                                         (["6 people", "Reserve"], None)])
+def test_a_form_that_goes_on_is_no_booking(make, start, later):
+    t = pages(start=start, go={start[0]: ["say Loading"] if later else [*start, "say Selected"]})
+    replies = [click(1), {"left": "x", "steps": [{"do": "wait"}]}] if later else [click(1)]
+    a = make(t, *replies, *[BOOKED] * 6)
+    if later:
+        run = a._run
+        a._run = lambda step, *r: setattr(t, "labels", later) or t._go("wait") if step["do"] == "wait" else run(step, *r)
+    task = run_with_yes(a, "find us a table for six")
+    assert task.outcome == "failed" and t.did[0] == start[0], (t.did, task.result, task.history)
+
+
+def seating(*closed):
+    """A choice of where to sit, which "Next" does not insist on, and then a last page."""
+    t = FakeTarget()
+    t.where, t.booked, t.page = None, None, 0
+
+    def observe():
+        names = [["Where would you like to sit?", "Inside", "Terrace", "Next"], ["Any requests?", "Finish"],
+                 ["Your table is reserved."]][t.page]
+        els = [Element(i, "radio" if n in ("Inside", "Terrace") else "button" if n in ("Next", "Finish") else "text", n,
+                       ("checked" if t.where == n else "not checked") if n in ("Inside", "Terrace") else "",
+                       (0, i * 30, 80, 20), enabled=n not in closed, pressable=n in ("Inside", "Terrace", "Next", "Finish"))
+               for i, n in enumerate(names)]
+        return Observation(t.tick, "App", "Book", (0, 0, 800, 600), els)
+
+    def press(obs, e):
+        t._go(e.label)
+        if e.role == "radio":
+            t.where = e.label
+        else:
+            t.page += 1
+            t.booked = t.where or "nowhere" if e.label == "Finish" else None
+
+    t.observe, t.press = observe, press
+    return t
+
+
+@pytest.mark.parametrize("request_,where,i", [("book a table for two inside", "Inside", 2),
+                                              ("I need a table for two on the terrace", "Terrace", 3)])
+def test_the_seating_asked_for_is_chosen(make, request_, where, i):
+    t = seating()
+    a = make(t, click(4), click(i), click(4), click(2), BOOKED)
+    a.model.uncalled = lambda step: where in step
+    task = run_with_yes(a, request_)
+    assert t.booked == where and task.outcome == "done", (t.did, task.result, task.history)
+    assert '"enum": [2, 3]' in json.dumps(a.model.rules[1])  # Next is off the menu until then
+
+
+def test_no_seating_is_forced_on_anyone(make):
+    t = seating()
+    assert run_with_yes(make(t, click(4), click(2), BOOKED), "book a table for two").outcome == "done"
+    assert t.did == ["Next", "Finish"]
+
+
+def test_nothing_is_booked_when_the_seating_is_not_available(make):
+    t = seating("Terrace")
+    task = run_with_yes(make(t, *[click(4)] * 9), "book a table for two on the terrace")
+    assert t.booked is None and task.outcome == "failed" and "seating" in task.result, (task.result, task.history)
+
+
+@pytest.mark.parametrize("answer", ["yes please", "never mind the terrace", "okay, any table is fine", "inside is fine"])
+def test_another_table_can_be_agreed_on(make, answer):
+    t = seating("Terrace")
+    a = make(t, {"left": "x", "ask": "That is fully booked. Shall I take another table?"}, click(2), click(4), click(2),
+             BOOKED)
+    task = a.submit("book a table for two on the terrace")
+    end = time.monotonic() + 10
+    while not task.finished.wait(0.01) and time.monotonic() < end:
+        if a.state == "confirming" and a._answer is None:
+            a.submit("yes")
+        elif a.state == "paused":
+            a.submit(answer)
+    assert t.booked == "Inside" and task.outcome == "done", (t.did, task.result, task.history)

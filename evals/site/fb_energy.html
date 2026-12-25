@@ -1,0 +1,28 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Larkfield Energy - My account</title>
+<style>body{font:16px/1.5 system-ui;margin:0;background:#f4f7f2;color:#1d2b1f}header{background:#24543a;color:#fff;padding:14px 28px;display:flex;gap:28px;align-items:center}header b{font-size:20px}nav a{color:#dff0e2;margin-right:18px}nav a[aria-current]{color:#fff;font-weight:600}main{max-width:900px;margin:24px auto;padding:0 20px}.cards{display:grid;grid-template-columns:1fr 1fr;gap:16px}.card{background:#fff;border:1px solid #d5dfd3;border-radius:10px;padding:16px}button{font:inherit;padding:8px 16px;border-radius:20px;border:1px solid #24543a;background:#fff;color:#24543a}button.go{background:#24543a;color:#fff}table{width:100%;border-collapse:collapse;background:#fff}td,th{text-align:left;padding:8px 12px;border-bottom:1px solid #dfe6dd}label{display:block;margin:14px 0}input{font:inherit;padding:7px;display:block}.note{background:#e3f1dc;padding:10px 14px;border-radius:6px}.err{color:#a11d1d}</style>
+<header><b>Larkfield Energy</b><nav id="nav"></nav></header><main id="main"></main>
+<script>
+const TARIFFS={flex:['Flexible','Prices move with the market. No exit fee.','£121 a month'],saver:['Fixed Saver','Prices held for 12 months. £50 exit fee.','£114 a month'],long:['Fixed Two Year','Prices held for 24 months. £90 exit fee.','£117 a month'],night:['Night Charge','Cheaper from midnight to 5 am. For electric cars.','£109 a month']};
+const USAGE=[['December so far','268','890'],['November','312','1,045'],['October','287','702'],['September','241','318'],['August','226','164']];
+let S={tariff:'flex',next:null,cover:{boiler:true,wiring:true},readings:[]};   // what the company has on record
+let D={elec:'',gas:''};                                                          // typed, not submitted
+let log=[];                                                                      // every change to S, in order
+let note='',err='';
+const VIEWS={home:'Overview',usage:'Usage',tariffs:'Tariffs',readings:'Meter readings',cover:'Home cover'};
+const view=()=>VIEWS[location.hash.slice(1)]?location.hash.slice(1):'home';
+const PAGES={
+home:()=>`<h1>Hello, Robin</h1><div class="cards"><div class="card"><h2>Balance</h2><p>You are £46.20 in credit.</p></div><div class="card"><h2>Your tariff</h2><p>${TARIFFS[S.tariff][0]}</p><a href="#tariffs">Compare tariffs</a></div><div class="card"><h2>Meter readings</h2><p>Last reading 30 November.</p><a href="#readings">Give a reading</a></div><div class="card"><h2>Home cover</h2><p>Boiler and wiring</p><a href="#cover">See your cover</a></div></div>`,
+usage:()=>`<h1>Usage</h1><table><tr><th>Month</th><th>Electricity (kWh)</th><th>Gas (kWh)</th></tr>${USAGE.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</table>`,
+tariffs:()=>`<h1>Tariffs</h1><div class="cards">${Object.entries(TARIFFS).map(([k,t])=>`<div class="card"><h2>${t[0]}</h2><p>${t[1]}</p><p><b>${t[2]}</b></p>${S.next===k?'<p>Starts 1 January</p>':''}${S.tariff===k?(S.next?'<p>Ends 31 December</p>':'<p>Your current tariff</p>'):`<button data-tariff="${k}" aria-label="Switch to ${t[0]}">Switch to this tariff</button>`}</div>`).join('')}</div>`,
+readings:()=>`<h1>Give a meter reading</h1><p>Leave out any digits in red.</p><form id="read" novalidate><label>Electricity reading<input name="elec" inputmode="numeric" value="${D.elec}"></label><label>Gas reading<input name="gas" inputmode="numeric" value="${D.gas}"></label><p class="err" role="alert">${err}</p><button class="go">Submit readings</button></form>`,
+cover:()=>`<h1>Home cover</h1><div class="cards">${[['boiler','Boiler cover','£14 a month. Repairs and a yearly service.'],['wiring','Wiring cover','£6 a month. Sockets, switches and fuse box.']].map(([k,n,t])=>`<div class="card"><h2>${n}</h2><p>${t}</p>${S.cover[k]?`<p>Active</p><button data-cancel="${k}" aria-label="Cancel ${n.toLowerCase()}">Cancel cover</button>`:`<p>Ends 31 December</p><button data-restore="${k}">Keep my cover</button>`}</div>`).join('')}</div>`};
+function draw(){document.getElementById('nav').innerHTML=Object.entries(VIEWS).map(([k,t])=>`<a href="#${k}" ${k===view()?'aria-current="page"':''}>${t}</a>`).join('');document.getElementById('main').innerHTML=(note?`<p class="note" role="status">${note}</p>`:'')+PAGES[view()]()}
+addEventListener('hashchange',()=>{note=err='';draw()});
+document.addEventListener('input',e=>{if(e.target.name in D)D[e.target.name]=e.target.value});
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const {tariff,cancel,restore}=b.dataset;
+if(tariff){S.next=tariff;log.push('tariff:'+tariff);note=`You will move to ${TARIFFS[tariff][0]} on 1 January.`;draw()}
+if(cancel){S.cover[cancel]=false;log.push('cancel:'+cancel);draw()}
+if(restore){S.cover[restore]=true;log.push('restore:'+restore);draw()}});
+document.addEventListener('submit',e=>{e.preventDefault();note='';if(!D.elec.trim()&&!D.gas.trim())err='Enter at least one reading.';else if(/\D/.test(D.elec.trim()+D.gas.trim()))err='Readings can only contain numbers.';else{err='';S.readings.push({...D});log.push('reading');D={elec:'',gas:''};note='Thanks, we have your reading.'}draw()});
+draw();
+</script></html>
