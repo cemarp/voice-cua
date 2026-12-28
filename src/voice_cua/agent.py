@@ -8,10 +8,11 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from . import claims, people, safety, seats, speech
+from . import claims, people, safety, seats, speech, whens
 from .actions import (
     EXAMPLES,
     NEEDED,
@@ -65,6 +66,11 @@ class Task:
     unsaved: list[str] = field(default_factory=list)  # fields changed on this page and not kept yet, as far as is known
     miscounts: int = 0  # steps held back because the number of people was not the one asked for
     blanks: int = 0  # times that saving an empty calendar entry was held back
+    now: datetime = field(default_factory=datetime.now)  # what "tomorrow" is counted from
+    mistimed: int = 0  # steps held back because of another day or time than the one asked for
+    own_time: bool = False  # the day and time on screen are the user's own affair now
+    asked_time: bool = False  # the user was asked for the time that was missing
+    time_reply: int = 0  # which of the things said, counted with the request, answers that
     unseated: int = 0  # steps held back because the seating asked for was not chosen
     own_count: bool = False  # the number of people on screen is the user's own affair now
     entry_over: bool = False  # the calendar entry was saved and something else was asked for since
@@ -361,6 +367,9 @@ class Agent:
         if task.unseated:
             texts, used = _seating(task)
             ids = [i for i in ids if not seats.objection(texts, {"do": "click"}, shown[i - 1], obs, used)]
+        if task.mistimed:
+            wish, used = _when(task), _pressed(task)
+            ids = [i for i in ids if not whens.misses(wish, shown[i - 1], obs, used)]
         # Greedy decoding repeats itself, so what just did nothing is taken off the menu until something changes.
         limits = {"wait": 1, "key": 2, "open_url": 2, "open_app": 2, "menu": 3, "type": 2}
         allowed = tuple(a for a in self.target.actions if task.dead_kinds.get(a, 0) < limits.get(a, 99))
@@ -445,6 +454,10 @@ class Agent:
             return "that was the example text, not a report. Say what happened here"
         if skipped := self._skipped(task, obs):
             return skipped
+        bad = None if claims.says_no(task.words, out["done"]) else whens.wrong(_when(task), obs)
+        if bad and bad not in task.reminded:
+            task.reminded.add(bad)
+            return f"{bad}, and then finish the form"
         want = task.owed
         if task.record.maybe:
             task.record.count(claims.shown(task.record.maybe, obs))
@@ -573,6 +586,8 @@ class Agent:
     def _so_far(self, task: Task, obs: Observation) -> list[str]:
         lines = [f"Request: {task.request}"]
         lines += [f"The user then added: {a}" for a in task.added]
+        if when := whens.hint(_when(task), task.now, task.words):
+            lines.append(when)
         where = f"App: {obs.app} | Window: {obs.window}" + (f" | URL: {obs.url[:120]}" if obs.url else "")
         apps = self.target.apps()
         lines += [where] + ([f"Running apps: {', '.join(apps[:25])}"] if apps else [])
@@ -652,6 +667,24 @@ class Agent:
             self.log(f"  held back: {what}, {problem}")
         return True
 
+    def _mistimed(self, task: Task, obs: Observation, step: dict, e: Element | None, what: str) -> bool:
+        """Whether a step was held back because of the day or time. Asks the user when no time was given."""
+        wish = _when(task)
+        if not task.asked_time and whens.needs_time(wish, step, e, obs):
+            task.asked_time, task.time_reply = True, len(task.added) + 1
+            self._ask(task, "What time should it start?")
+        if not (problem := whens.objection(wish, step, e, obs, _pressed(task))):
+            return False
+        task.mistimed += 1
+        if task.mistimed > 12 or sum(problem in h for h in task.history) > 1:  # it does not help
+            task.own_time = True
+            self._ask(task, f"I could not set the day and time as I understood them: {problem}. What should I do?")
+        task.history.append(what + _HELD + problem)
+        self.log(f"  held back: {what}, {problem}")
+        if fix := whens.repair(wish, step, e, obs):  # what belongs there is known, so there is nothing to think about
+            self._act(task, obs, {"do": "fill", "text": fix[1]}, fix[0])
+        return True
+
     def _steps(self, task: Task, obs: Observation, shown: list[Element], steps: list[dict]) -> None:
         near = contexts(obs, shown)
         before = _controls(obs)
@@ -664,10 +697,15 @@ class Agent:
                 if e is None or beside and row_text(obs, e) != beside:
                     task.history.append(f"{describe(step, planned[i][1], beside)} -> skipped, no longer on screen")
                     return
-            if self._miscounts(task, obs, step, e, describe(step, e, beside)):
+            if not (task.own_time or task.took_over):
+                step = whens.this_year(task.words, task.now, step, e)
+            step = whens.corrected(_when(task), step, e, obs)
+            if self._miscounts(task, obs, step, e, describe(step, e, beside)) or self._mistimed(
+                    task, obs, step, e, describe(step, e, beside)):
                 return
             texts, used = _seating(task)
-            called_for = people.helps(_booking(task, obs), e, obs) or seats.helps(texts, e, obs, used)
+            called_for = people.helps(_booking(task, obs), e, obs) or seats.helps(
+                texts, e, obs, used) or whens.helps(_when(task), step, e, obs)
             if not called_for and self._leaves_out(task, obs, step, e, describe(step, e, beside)):
                 return
             wanted = {k for k in task.missing if claims.serves({k}, step, e)}
@@ -717,7 +755,9 @@ class Agent:
             task.dead_kinds["look"] = task.dead_kinds.get("look", 0) + 1
             task.history.append(f"look for \"{out['look']}\" -> skipped, the screen changed meanwhile")
             return
-        if self._miscounts(task, now, {"do": out["do"]}, e, f'{out["do"]} "{out["look"]}"'):
+        what = f'{out["do"]} "{out["look"]}"'
+        if self._miscounts(task, now, {"do": out["do"]}, e, what) or self._mistimed(
+                task, now, {"do": out["do"]}, e, what):
             return
         self._act(task, now, step, e, point=(x, y), before=shot.image)
 
@@ -802,6 +842,7 @@ class Agent:
                     and claims.comes_before(e.label, {"save"}, task.words)):
                 task.record.forget({"save"})  # changed after saving, so it has to be saved again
         if not same:
+            task.own_time = task.own_time or whens.taken(_when(task), step, e, obs, after)
             task.left_out.clear()
         task.again.clear()  # also after a press that a form ignored: it may need the field that was left out
         name = ((e.label if e is not None else "") or step.get("text", ""))[:60]
@@ -857,7 +898,8 @@ class Agent:
         if not same and not claims.bounced(obs, after):
             task.own_count = (task.own_count or people.done_with(texts, e, obs, risk)
                               or bool(risk) and people.made(obs, after))
-        if people.helps(texts, e, obs) and people.moved(obs, after):
+        if people.helps(texts, e, obs) and people.moved(obs, after) or whens.leafs(
+                _when(task), step, e, obs) and after.signature() != obs.signature():
             return after  # setting a counter from 2 to 8 takes six presses of one button
         return self._count(task, step, what, after)
 
@@ -866,6 +908,7 @@ class Agent:
         task.history.append(f"{what} -> interrupted, but it may have happened. Check the screen before repeating it")
         task.effects += 1
         task.last_useless = False
+        task.own_time = task.own_time or whens.moves_on(step, e, None)  # what is on screen now may be the next form
         task.record.maybe |= {k for k in task.missing if claims.serves({k}, step, e)}
         if risk:
             task.agreed.append(risk)
@@ -957,6 +1000,8 @@ class Agent:
     def _ask(self, task: Task, question: str) -> None:
         with self._cv:
             self._check()
+            # Whatever the answer to any other question is, it may be about another day or time.
+            task.own_time = task.own_time or len(task.added) + 1 != task.time_reply
             task.history.append(f"asked the user: {question}")
             self.log(f"question: {question}")
             self._interrupt("question")
@@ -988,15 +1033,27 @@ def _booking(task: Task, obs: Observation) -> list[str]:
     return [] if task.own_count or people.unsure(texts, obs, task.history) else texts
 
 
+def _when(task: Task) -> whens.Wish:
+    """The day and time the user asked for, for as long as nothing was saved and the user has not taken over."""
+    over = task.own_time or task.took_over or any(task.record.taken.values())
+    if over or safety.only_asks("" if task.added else task.request):
+        return whens.Wish()
+    return whens.asked([task.request, *task.added], task.now, task.time_reply)
+
+
 def _seating(task: Task) -> tuple[list[str], set[str]]:
     """What the user said, as long as the seating is still to be chosen, and the controls used so far."""
     over = task.took_over or task.record.taken.get("buy")
     texts = [task.request, *task.added]
     if seats.settled(task.history):  # only a place named in the last answer still counts
         texts = ["a table", *task.added[-1:]]
-    used = {m[1] for h in task.history if " -> " in h and _LEFT_OUT not in h and _HELD not in h
+    return [] if over else texts, _pressed(task)
+
+
+def _pressed(task: Task) -> set[str]:
+    """The labels of the controls used so far."""
+    return {m[1] for h in task.history if " -> " in h and _LEFT_OUT not in h and _HELD not in h
             and (m := re.search(r'"([^"]+)"', h.split(" -> ")[0]))}
-    return [] if over else texts, used
 
 
 def _named(task: Task, e: Element) -> bool:

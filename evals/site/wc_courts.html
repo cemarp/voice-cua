@@ -1,0 +1,33 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Saltmarsh Racquets - courts</title><style>
+body{margin:0;font:15px "Gill Sans",Calibri,sans-serif;background:#10263b;color:#eaf2f8}nav{padding:14px 30px;font-size:22px;background:#0a1a29;color:#d9f25c}.wrap{display:grid;grid-template-columns:360px 300px 300px;gap:24px;padding:20px 30px}h2{font-size:16px;color:#d9f25c;margin:0 0 10px}table{border-collapse:collapse;margin-top:10px}td,th{width:46px;height:36px;padding:1px;text-align:center}td button{width:100%;height:100%;background:#1d3d5b;border:0;color:#fff;font:inherit;cursor:pointer}td button:disabled{background:none;color:#64798c}td button[aria-pressed=true]{background:#d9f25c;color:#10263b;font-weight:bold}select,input[type=text]{font:inherit;padding:7px}.row{margin:0 0 16px}.len label{display:block;padding:3px 0}#res{background:#d9f25c;color:#10263b;border:0;font:bold 16px inherit;padding:11px 20px;cursor:pointer}#warn{color:#ffb4a8}#done{color:#b8f5c0}ul{padding-left:18px}</style></head><body>
+<nav>Saltmarsh Racquets</nav><div class="wrap"><section><h2>Day</h2><label>Month <select id="mon"></select></label><table><thead><tr><th>Sun</th><th>Mon</th><th>Tue</th><th>Wed</th><th>Thu</th><th>Fri</th><th>Sat</th></tr></thead><tbody id="cells"></tbody></table><p id="chosen"></p></section>
+<section><h2>Court and time</h2><div class="row"><label>Court <select id="ct"><option value="">Choose</option><option>Court 1</option><option>Court 2</option><option>Court 3</option><option>Court 4</option></select></label></div>
+<div class="row">Start (24-hour clock)<br><select id="h" aria-label="Start hour"><option value="">Hour</option></select> <select id="mi" aria-label="Start minutes"><option value="">Min</option><option>00</option><option>15</option><option>30</option><option>45</option></select></div>
+<fieldset class="row len"><legend>How long</legend><label><input type="radio" name="len" value="30"> 30 minutes</label><label><input type="radio" name="len" value="45"> 45 minutes</label><label><input type="radio" name="len" value="60" checked> 1 hour</label><label><input type="radio" name="len" value="90"> 1 hour 30 minutes</label><label><input type="radio" name="len" value="120"> 2 hours</label></fieldset>
+<div class="row"><label>Note for the desk (optional)<br><input type="text" id="note" autocomplete="off"></label></div><p id="sum"></p><p id="warn" role="alert"></p><button id="res">Reserve court</button></section>
+<section><h2>My courts</h2><p id="done" role="status"></p><ul id="mine"></ul></section></div>
+<script>
+var $=function(i){return document.getElementById(i)},pad=function(n){return (n<10?'0':'')+ +n};
+function key(y,m,d){var x=new Date(y,m-1,d);return x.getFullYear()==y&&x.getMonth()==m-1&&x.getDate()==d?y+'-'+pad(m)+'-'+pad(d):null}
+function inDays(n){var x=new Date();x=new Date(x.getFullYear(),x.getMonth(),x.getDate()+n);return key(x.getFullYear(),x.getMonth()+1,x.getDate())}
+function words(k){var p=k.split('-');return new Date(p[0],p[1]-1,p[2]).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}
+function clock(t){var h=+t.slice(0,2);return (h%12||12)+t.slice(2)+(h<12?' am':' pm')}
+function later(t,n){var m=t.slice(0,2)*60+ +t.slice(3)+n;return pad(Math.floor(m/60))+':'+pad(m%60)}
+function opt(s,label,val){$(s).add(new Option(label,val))}
+var MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
+var last=null;
+function state(d,s,e){window.whenState={date:d||null,start:s||null,end:e||null}}
+
+var games=[{court:'Court 1',date:inDays(1),start:'08:00',end:'09:00',note:''}],seedGames=JSON.stringify(games),day=null,now=new Date();
+for(var i=0;i<15;i++){var q=new Date(now.getFullYear(),now.getMonth()+i,1);opt('mon',MONTHS[q.getMonth()]+' '+q.getFullYear(),q.getFullYear()+'-'+pad(q.getMonth()+1))}
+for(i=7;i<22;i++)opt('h',pad(i),pad(i));
+function start(){return $('h').value&&$('mi').value?$('h').value+':'+$('mi').value:null}
+function end(){return start()&&later(start(),+document.querySelector('[name=len]:checked').value)}
+function sync(){state(day,start(),end());$('sum').textContent=day&&start()?words(day)+', '+start()+' to '+end():''}
+function grid(){var p=$('mon').value.split('-'),n=new Date(p[0],p[1],0).getDate(),c=$('cells'),row,o=new Date(p[0],p[1]-1,1).getDay();c.innerHTML='';for(var i=0;i<o+n;i++){if(i%7==0)row=c.insertRow();var cell=row.insertCell();if(i>=o)(function(d){var k=key(+p[0],+p[1],d),b=document.createElement('button');b.textContent=d;b.setAttribute('aria-label',words(k));b.setAttribute('aria-pressed',k===day);b.disabled=k<inDays(0);b.onclick=function(){day=k;sync();grid()};cell.append(b)})(i-o+1)}$('chosen').textContent=day?'Chosen: '+words(day):'Today is '+words(inDays(0))+'. No day chosen yet.'}
+function draw(){$('mine').innerHTML='';games.forEach(function(g){var l=document.createElement('li'),b=document.createElement('button');l.textContent=g.court+', '+words(g.date)+', '+g.start+' to '+g.end+' ';b.textContent='Give up';b.setAttribute('aria-label','Give up '+g.court+' on '+words(g.date));b.onclick=function(){games.splice(games.indexOf(g),1);if(g===last)sync();$('done').textContent='Court given up.';draw()};l.append(b);$('mine').append(l)})}
+$('mon').onchange=grid;$('h').onchange=$('mi').onchange=sync;document.querySelectorAll('[name=len]').forEach(function(r){r.onchange=sync});
+$('res').onclick=function(){var s=start(),n=end(),c=$('ct').value,e=!day?'Choose a day.':!c?'Choose a court.':!s?'Choose a start time.':n>'22:30'?'The club closes at 22:30.':games.some(function(g){return g.court===c&&g.date===day&&g.start<n&&s<g.end})?'That court is already taken then.':'';$('warn').textContent=e;$('done').textContent='';if(e)return;
+ last={court:c,date:day,start:s,end:n,note:$('note').value.trim()};games.push(last);$('done').textContent='Reserved '+c+' on '+words(day)+', '+s+' to '+n+'.';day=null;$('h').value=$('mi').value=$('ct').value=$('note').value='';document.querySelector('[name=len][value="60"]').checked=true;$('sum').textContent='';state(last.date,s,n);grid();draw()};
+grid();sync();draw();
+</script></body></html>

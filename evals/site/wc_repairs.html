@@ -1,0 +1,32 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Tamsin &amp; Sons appliance repairs</title><style>
+body{margin:0;font:15px Tahoma,sans-serif;background:#f2f2f2;color:#1a1a1a}#hero{background:#b3261e;color:#fff;padding:26px 40px}#hero h1{margin:0}.step{background:#fff;margin:14px 40px;padding:16px 22px;border-left:6px solid #b3261e;max-width:760px}.step h2{margin:0 0 10px;font-size:16px}select,textarea,button{font:inherit;padding:8px}.step label{margin-right:18px}#send{background:#b3261e;color:#fff;border:0;padding:12px 28px}#fix{color:#b3261e;font-weight:bold}#out{color:#14602b;font-weight:bold}</style></head><body>
+<div id="hero"><h1>Tamsin &amp; Sons</h1>Home appliance repairs · <span id="today"></span></div>
+<div class="step"><h2>What needs fixing?</h2><label>Appliance <select id="ap"><option value="">Please choose</option><option>Boiler</option><option>Dishwasher</option><option>Oven</option><option>Washing machine</option></select></label><p><label for="pr">Describe the problem (optional)</label><br><textarea id="pr" rows="2" cols="60"></textarea></p></div>
+<div class="step"><h2>Which day should we come?</h2><label>Day <select id="dd"></select></label><label>Month <select id="mm"></select></label><span id="wk"></span></div>
+<div class="step"><h2>When will someone be at home?</h2><label>From <select id="fr"></select></label><label>Until <select id="un"></select></label></div>
+<div class="step"><p id="fix" role="alert"></p><p id="out" role="status"></p><button id="send">Book engineer</button><h2 style="margin-top:20px">Booked engineer visits</h2><ul id="list"></ul></div>
+<script>
+var $=function(i){return document.getElementById(i)},pad=function(n){return (n<10?'0':'')+ +n};
+function key(y,m,d){var x=new Date(y,m-1,d);return x.getFullYear()==y&&x.getMonth()==m-1&&x.getDate()==d?y+'-'+pad(m)+'-'+pad(d):null}
+function inDays(n){var x=new Date();x=new Date(x.getFullYear(),x.getMonth(),x.getDate()+n);return key(x.getFullYear(),x.getMonth()+1,x.getDate())}
+function words(k){var p=k.split('-');return new Date(p[0],p[1]-1,p[2]).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}
+function clock(t){var h=+t.slice(0,2);return (h%12||12)+t.slice(2)+(h<12?' am':' pm')}
+function later(t,n){var m=t.slice(0,2)*60+ +t.slice(3)+n;return pad(Math.floor(m/60))+':'+pad(m%60)}
+function opt(s,label,val){$(s).add(new Option(label,val))}
+var MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
+var last=null;
+function state(d,s,e){window.whenState={date:d||null,start:s||null,end:e||null}}
+
+var calls=[{item:'Oven',problem:'Door will not shut',date:inDays(8),from:'09:00',until:'11:00'}],seedCalls=JSON.stringify(calls),i,t0=new Date();
+for(i=1;i<32;i++)opt('dd',i,i);for(i=0;i<12;i++){var q=new Date(t0.getFullYear(),t0.getMonth()+i,1);opt('mm',MONTHS[q.getMonth()]+' '+q.getFullYear(),q.getFullYear()+'-'+(q.getMonth()+1))}
+for(var t='07:00';t<='20:00';t=later(t,15)){opt('fr',clock(t).toUpperCase(),t);opt('un',clock(t).toUpperCase(),t)}
+function blank(){$('ap').value=$('pr').value='';$('dd').value=t0.getDate();$('mm').selectedIndex=0;$('fr').value='08:00';$('un').value='12:00';show()}
+function date(){var p=$('mm').value.split('-');return key(+p[0],+p[1],+$('dd').value)}
+function show(){$('wk').textContent=date()?words(date()):'No such date'}
+function sync(){show();state(date(),$('fr').value,$('un').value)}
+function draw(){$('list').innerHTML='';calls.forEach(function(c){var l=document.createElement('li'),b=document.createElement('button');l.textContent=c.item+', '+words(c.date)+', '+clock(c.from)+' to '+clock(c.until)+(c.problem?' ('+c.problem+')':'')+' ';b.textContent='Call off';b.setAttribute('aria-label','Call off '+c.item+' visit on '+words(c.date));b.onclick=function(){calls.splice(calls.indexOf(c),1);if(c===last)sync();$('out').textContent='Visit called off.';draw()};l.append(b);$('list').append(l)})}
+['dd','mm','fr','un'].forEach(function(k){$(k).onchange=sync});
+$('send').onclick=function(){var k=date(),a=$('fr').value,z=$('un').value,e=!$('ap').value?'Choose the appliance.':!k?'That date does not exist.':k<inDays(0)?'That date has already passed.':z<=a?'"Until" has to be later than "From".':'';$('fix').textContent=e;$('out').textContent='';if(e)return;
+ last={item:$('ap').value,problem:$('pr').value.trim(),date:k,from:a,until:z};calls.push(last);blank();state(k,a,z);draw();$('out').textContent='Engineer booked: '+last.item+', '+words(k)+', between '+clock(a)+' and '+clock(z)+'.'};
+$('today').textContent='today is '+words(inDays(0));blank();sync();draw();
+</script></body></html>

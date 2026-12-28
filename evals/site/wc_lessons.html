@@ -1,0 +1,36 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Lesson planner</title><style>
+body{margin:0;font:15px "Helvetica Neue",Arial,sans-serif;background:#fff;color:#2b2140;display:grid;grid-template-columns:1fr 460px;min-height:100vh}#left{padding:26px 32px}#side{background:#f4effa;padding:26px 28px;border-left:1px solid #d9cdea}h1{font-size:23px;margin:0 0 4px}h2{font-size:18px;margin:0 0 12px}.les{border:1px solid #d9cdea;border-radius:3px;padding:10px 14px;margin:10px 0}.les b{display:block}.g{display:grid;grid-template-columns:92px 1fr;row-gap:14px;align-items:center}select,button{font:inherit;padding:6px}#keep{background:#6d3fb0;color:#fff;border:0;padding:10px 22px}#prob{color:#b3123b}#told{color:#1c6b3a;font-weight:bold}[hidden]{display:none!important}</style></head><body>
+<div id="left"><h1>Lesson planner</h1><div id="today"></div><p id="told" role="status"></p><div id="all"></div></div>
+<div id="side"><h2 id="head">Add a lesson</h2><div class="g"><label for="stu">Student</label><select id="stu"><option value="">Pick one</option><option>Ilya</option><option>Marguerite</option><option>Theo</option><option>Yusuf</option></select>
+<label for="ins">Instrument</label><select id="ins"><option value="">Pick one</option><option>Cello</option><option>Guitar</option><option>Piano</option><option>Violin</option></select>
+<span>Date</span><span><select id="d" aria-label="Day"><option value="">Day</option></select> <select id="m" aria-label="Month"><option value="">Month</option></select> <select id="y" aria-label="Year"></select></span>
+<span>Starts at</span><span><select id="sh" aria-label="Start hour"></select> <select id="sm" aria-label="Start minute"></select> <select id="sa" aria-label="Start AM or PM"><option>AM</option><option>PM</option></select></span>
+<span>Ends at</span><span><select id="eh" aria-label="End hour"></select> <select id="em" aria-label="End minute"></select> <select id="ea" aria-label="End AM or PM"><option>AM</option><option>PM</option></select></span></div>
+<p id="prob" role="alert"></p><button id="keep">Save lesson</button> <button id="stop" hidden>Stop editing</button></div>
+<script>
+var $=function(i){return document.getElementById(i)},pad=function(n){return (n<10?'0':'')+ +n};
+function key(y,m,d){var x=new Date(y,m-1,d);return x.getFullYear()==y&&x.getMonth()==m-1&&x.getDate()==d?y+'-'+pad(m)+'-'+pad(d):null}
+function inDays(n){var x=new Date();x=new Date(x.getFullYear(),x.getMonth(),x.getDate()+n);return key(x.getFullYear(),x.getMonth()+1,x.getDate())}
+function words(k){var p=k.split('-');return new Date(p[0],p[1]-1,p[2]).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}
+function clock(t){var h=+t.slice(0,2);return (h%12||12)+t.slice(2)+(h<12?' am':' pm')}
+function later(t,n){var m=t.slice(0,2)*60+ +t.slice(3)+n;return pad(Math.floor(m/60))+':'+pad(m%60)}
+function opt(s,label,val){$(s).add(new Option(label,val))}
+var MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
+var last=null;
+function state(d,s,e){window.whenState={date:d||null,start:s||null,end:e||null}}
+
+var lessons=[{student:'Yusuf',instrument:'Piano',date:inDays(1),start:'09:30',end:'10:15'},{student:'Theo',instrument:'Guitar',date:inDays(3),start:'17:20',end:'18:05'},{student:'Ilya',instrument:'Cello',date:inDays(6),start:'16:00',end:'16:45'}],seedLessons=JSON.stringify(lessons),editing=null,i,yr=new Date().getFullYear();
+for(i=1;i<32;i++)opt('d',i,i);MONTHS.forEach(function(n,j){opt('m',n,j+1)});for(i=0;i<4;i++)opt('y',yr+i,yr+i);
+['s','e'].forEach(function(x){opt(x+'h','Hour','');opt(x+'m','Min','');for(i=1;i<13;i++)opt(x+'h',i,i);for(i=0;i<60;i+=5)opt(x+'m',pad(i),pad(i))});
+function date(){return $('d').value&&$('m').value?key(+$('y').value,+$('m').value,+$('d').value):null}
+function time(x){return $(x+'h').value&&$(x+'m').value?pad($(x+'h').value%12+($(x+'a').value==='PM'?12:0))+':'+$(x+'m').value:null}
+function sync(){state(date(),time('s'),time('e'))}
+function putTime(x,t){$(x+'h').value=t?t.slice(0,2)%12||12:'';$(x+'m').value=t?t.slice(3):'';$(x+'a').value=t&&t>='12:00'?'PM':'AM'}
+function fill(l){editing=l;$('head').textContent=l?'Change this lesson':'Add a lesson';$('stop').hidden=!l;$('stu').value=l?l.student:'';$('ins').value=l?l.instrument:'';var p=l?l.date.split('-'):[yr,'',''];$('y').value=p[0];$('m').value=p[1]&&+p[1];$('d').value=p[2]&&+p[2];putTime('s',l&&l.start);putTime('e',l&&l.end);$('prob').textContent=''}
+function draw(){$('all').innerHTML='';lessons.slice().sort(function(a,b){return a.date+a.start<b.date+b.start?-1:1}).forEach(function(l){var c=document.createElement('div'),n=document.createElement('b'),t=document.createElement('div');c.className='les';n.textContent=l.student+' · '+l.instrument;t.textContent=words(l.date)+', '+clock(l.start)+' to '+clock(l.end);c.append(n,t);[['Change',function(){fill(l);sync();$('told').textContent=''}],['Remove',function(){lessons.splice(lessons.indexOf(l),1);if(editing===l)fill(null);if(l===last)sync();$('told').textContent='Lesson removed.';draw()}]].forEach(function(a){var b=document.createElement('button');b.textContent=a[0];b.setAttribute('aria-label',a[0]+' '+l.student+', '+l.instrument+', '+words(l.date));b.onclick=a[1];c.append(b,' ')});$('all').append(c)})}
+['d','m','y','sh','sm','sa','eh','em','ea'].forEach(function(k){$(k).onchange=sync});
+$('stop').onclick=function(){fill(null);sync()};
+$('keep').onclick=function(){var s=time('s'),n=time('e'),k=date(),e=!$('stu').value?'Pick a student.':!$('ins').value?'Pick an instrument.':!$('d').value||!$('m').value?'Pick the day and month.':!k?'There is no such date.':!s?'Pick a start time.':!n?'Pick an end time.':n<=s?'The lesson has to end after it starts.':'';$('prob').textContent=e;$('told').textContent='';if(e)return;
+ last={student:$('stu').value,instrument:$('ins').value,date:k,start:s,end:n};var was=editing;if(was)lessons[lessons.indexOf(was)]=last;else lessons.push(last);fill(null);state(k,s,n);draw();$('told').textContent=(was?'Lesson changed: ':'Lesson added: ')+last.student+', '+last.instrument+', '+words(k)+', '+clock(s)+' to '+clock(n)+'.'};
+$('today').textContent='Today is '+words(inDays(0));fill(null);sync();draw();
+</script></body></html>

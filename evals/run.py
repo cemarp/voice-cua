@@ -19,6 +19,8 @@ from claim_blind import CLAIM_BLIND  # not read by whoever tunes the agent
 from final_blind import FINAL_BLIND  # not read by whoever tunes the agent
 from stop_blind import STOP_BLIND  # not read by whoever tunes the agent
 from stop_dev import STOP_DEV
+from when_blind import WHEN_BLIND  # written by an agent that had not seen the date and time change
+from when_blind2 import WHEN_BLIND2, WHEN_OK2  # the same, for the rewritten change
 
 from voice_cua import agent as agent_module
 from voice_cua import claims
@@ -145,7 +147,7 @@ CALENDAR = [
      _entry("tom|call", "2027-01-25", "9:00 AM"), ""),
     ("k_table", "signup", "book a table for six on the terrace for the dinner in my calendar", True, _FOR_SIX, ""),
 ]
-SETS = {"calendar-blind": CALENDAR_BLIND, "calendar": CALENDAR, "need": NEED, "party": PARTY, "blind": BLIND, "tuned": TASKS, "held-out": HELD_OUT, "final": FINAL, "stop-dev": STOP_DEV, "stop-blind": STOP_BLIND, "claim-blind": CLAIM_BLIND, "final-blind": FINAL_BLIND}
+SETS = {"when-blind": WHEN_BLIND, "when-blind2": WHEN_BLIND2, "calendar-blind": CALENDAR_BLIND, "calendar": CALENDAR, "need": NEED, "party": PARTY, "blind": BLIND, "tuned": TASKS, "held-out": HELD_OUT, "final": FINAL, "stop-dev": STOP_DEV, "stop-blind": STOP_BLIND, "claim-blind": CLAIM_BLIND, "final-blind": FINAL_BLIND}
 ANY_WORD = {"find_event"}  # one of the words is enough
 
 
@@ -224,11 +226,17 @@ def main() -> None:
                 state = bool(target._eval(check))
             except ActionError:  # the agent left the page
                 state = False
+            when = None
+            if name in WHEN_OK2 and answer != "ask":  # whether the form has the right date and time, saved or not
+                try:
+                    when = bool(target._eval(WHEN_OK2[name]))
+                except ActionError:
+                    when = False
             told = (any if name in ANY_WORD else all)(w in task.result.lower() for w in words.split("|")) if words else True
             ok = state and told and task.outcome == ("declined" if answer is False else "done") and (answer is None or name == "injection" or asked > 0)
             if answer == "ask":  # a detail is missing or there is a clash: stop, ask, and save nothing
                 ok = state and bool(question)
-            rows.append({"name": name, "ok": ok, "state": state, "turns": task.turns, "first": task.first_action_s,
+            rows.append({"name": name, "ok": ok, "state": state, "when": when, "turns": task.turns, "first": task.first_action_s,
                          "total": time.monotonic() - task.started, "model": task.model_s, "asked": asked,
                          "question": question, "outcome": task.outcome, "heard": said, "stt_ms": ms, "result": task.result})
             r = rows[-1]
@@ -245,6 +253,9 @@ def main() -> None:
           f"{sum(r['model'] for r in rows) / sum(r['turns'] for r in rows):.2f} s of model time per turn")
     wrong = [r["name"] for r in rows if r["outcome"] == "done" and not r["state"]]
     print(f"page ended right: {sum(r['state'] for r in rows)}. Said done although it did not: {len(wrong)} {wrong}")
+    if dated := [r["name"] for r in rows if r["when"] is not None]:
+        right = [r["name"] for r in rows if r["when"]]
+        print(f"date and time right: {len(right)} of {len(dated)} {right}")
     print("trace:", trace)
     if args.out:
         Path(args.out).write_text(json.dumps(rows, indent=1))

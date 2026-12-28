@@ -1762,3 +1762,100 @@ def test_an_empty_calendar_entry_is_filled_in_before_it_is_saved(make):
     t, said = calendar("Save"), {"left": "nothing", "done": "The booking has been made."}
     task = run_with_yes(make(t, click(1), click(2), fill(1, "Gym"), click(2), said), "I need a booking in my calendar on Friday")
     assert task.outcome == "done" and t.saved == ["Gym on Friday"], (task.result, task.history)
+
+
+class Planner(FakeTarget):
+    """A calendar form with a start date and a start time, which are saved as they are."""
+
+    DAY, TIME = "Start date (like 2026-05-31)", "Start time (like 14:30)"
+
+    def __init__(self):
+        super().__init__("What", self.DAY, self.TIME, "Save")
+        self.values, self.saved = {self.DAY: "2026-12-27"}, []
+
+    def observe(self):
+        els = [Element(i, "button" if n == "Save" else "textfield", n, self.values.get(n, ""), (0, i * 30, 80, 20),
+                       pressable=n == "Save", editable=n != "Save") for i, n in enumerate(self.labels)]
+        if self.saved:
+            els = [Element(9, "text", "Event saved")]
+        return Observation(self.tick, "App", "Planner", (0, 0, 800, 600), els)
+
+    def press(self, obs, e):
+        super().press(obs, e)
+        self.saved.append((self.values.get(self.DAY), self.values.get(self.TIME)))
+
+
+SAVED = {"left": "nothing", "done": "The entry is in the calendar."}
+
+
+def planning(make, monkeypatch, *replies):
+    import datetime as dt
+
+    from voice_cua import agent
+    start = agent.Task.__init__
+
+    def on_the_same_day(self, *args, **kw):
+        start(self, *args, **kw)
+        self.now = dt.datetime(2026, 12, 27, 19)
+    monkeypatch.setattr(agent.Task, "__init__", on_the_same_day)
+    t = Planner()
+    return t, make(t, *replies)
+
+
+def test_the_model_is_told_the_day_and_a_wrong_time_is_corrected(make, monkeypatch):
+    t, a = planning(make, monkeypatch, fill(1, "Swim"), fill(2, "2023-10-15"), fill(3, "16:45"), click(4), SAVED)
+    task = a.submit("put swim in my calendar tomorrow at quarter past four in the afternoon")
+    assert task.finished.wait(5) and task.outcome == "done", task.history
+    assert t.saved == [("2026-12-28", "16:15")]
+    assert "start 16:15" in a.model.prompts[-1] or "start 16:15" in a.model.prompts[1]
+
+
+def test_the_wrong_day_is_put_right_before_it_is_saved(make, monkeypatch):
+    t, a = planning(make, monkeypatch, fill(1, "Swim"), fill(3, "16:15"), click(4), click(4), SAVED)
+    task = a.submit("put swim in my calendar tomorrow at 4:15 pm")
+    assert task.finished.wait(5) and t.saved == [("2026-12-28", "16:15")], task.history
+
+
+def test_a_missing_time_is_asked_for_once(make, monkeypatch):
+    t, a = planning(make, monkeypatch, fill(1, "Bank"), fill(3, "14:30"), fill(3, "14:30"), fill(2, "2026-12-28"),
+                    click(4), SAVED)
+    task = a.submit("add a call with the bank to my calendar tomorrow")
+    end = time.monotonic() + 5
+    while a.state != "paused" and time.monotonic() < end:
+        time.sleep(0.01)
+    assert a.state == "paused" and not t.saved and "What time should it start?" in task.history[-1]
+    a.submit("three pm")
+    assert task.finished.wait(5) and t.saved == [("2026-12-28", "15:00")], task.history
+
+
+def test_a_day_that_cannot_be_set_ends_in_a_question_and_not_in_a_wrong_entry(make, monkeypatch):
+    t, a = planning(make, monkeypatch, fill(1, "Swim"), *[click(4)] * 8)
+    t.set_text = lambda obs, e, text: t._go(e.label)  # the form ignores it
+    task = a.submit("put swim in my calendar tomorrow at 4:15 pm")
+    end = time.monotonic() + 5
+    while a.state != "paused" and time.monotonic() < end:
+        time.sleep(0.01)
+    assert a.state == "paused" and not t.saved and "I could not set the day and time" in task.history[-1]
+
+
+def test_the_answer_to_another_question_is_not_a_time(make, monkeypatch):
+    ask = {"left": "book", "ask": "How many people is it for?"}
+    t, a = planning(make, monkeypatch, fill(2, "2026-12-28"), ask, fill(3, "19:00"), click(4), SAVED)
+    task = a.submit("put bowling in my calendar tomorrow at 7 pm")
+    end = time.monotonic() + 5
+    while a.state != "paused" and time.monotonic() < end:
+        time.sleep(0.01)
+    a.submit("six")
+    assert task.finished.wait(5) and t.saved == [("2026-12-28", "19:00")], task.history
+
+
+def test_a_form_that_stays_after_saving_is_not_filled_in_again(make, monkeypatch):
+    t, a = planning(make, monkeypatch, fill(1, "Gym"), fill(2, "2026-12-28"), fill(3, "15:00"), click(4), SAVED, click(4))
+
+    def press(obs, e):
+        FakeTarget.press(t, obs, e)
+        t.booked = [*getattr(t, "booked", []), (t.values.get(t.DAY), t.values.get(t.TIME))]
+        t.values = {t.DAY: "2026-12-27"}
+    t.press = press
+    task = a.submit("put gym in tomorrow at 3 pm")
+    assert task.finished.wait(5) and t.booked == [("2026-12-28", "15:00")] and task.outcome == "done", task.history
