@@ -69,6 +69,7 @@ uv run voice-cua
 
 The parts: [agent.py](src/voice_cua/agent.py) the loop, [safety.py](src/voice_cua/safety.py) the rules,
 [claims.py](src/voice_cua/claims.py) whether a step really happened,
+[plans.py](src/voice_cua/plans.py) calendar entries,
 [people.py](src/voice_cua/people.py) the number of people in a booking,
 [model.py](src/voice_cua/model.py) MLX, [browser.py](src/voice_cua/browser.py) and [mac.py](src/voice_cua/mac.py) the two
 targets, [helper/](helper/) the Swift app, [docs/protocol.md](docs/protocol.md) how they talk.
@@ -111,6 +112,62 @@ Use it where a mistake can be undone.
 Measured on an M5 with 32 GB, while other heavy jobs were running, so the times are likely on the slow side. Each task is
 a spoken or typed command on a small test page. It passes only if the page ends in the right state and the agent finishes
 properly. Scores move by one or two tasks between runs.
+
+### Calendar bookings
+
+Asked to "make a booking in my calendar", the agent used to save the event and then say "could not confirm", because only
+buttons such as "Reserve" or "Pay" counted as a booking. Since `b27b087` a saved entry counts, but only for one plain entry that
+you say goes "in my calendar" or "in our calendar". Every other booking request is read as before.
+
+| Calendar tasks, final code, 3 runs each | Passed |
+|---|---|
+| four requests that say "in my calendar" | 12/12 |
+| "book a meeting with Anna" (does not say it) | 0/3, not covered on purpose |
+| "book a table for six on the terrace for the dinner in my calendar" | 0/3, wrong number of people |
+
+Before the change, one run of these six tasks passed none.
+
+- **A broader version was dropped.** It also understood "book a meeting with Anna", but could report a second booking as made
+  when it was not.
+- **Two requests run together can still slip through.** "Book lunch in my calendar at noon gym six pm" can be reported as done
+  after one entry. So can "gym at six", said before the first entry is saved.
+- **Two rare page flows can too:** a "Save" button that comes before the choice of a time, and a payment page after the first
+  time was taken.
+- **It can be too careful.** After "Anything else?", "ok" or "great" can end in "could not confirm" although the entry was saved.
+  So can repeating the entry when the agent asks for details.
+
+**New calendar tasks went badly.** An agent that had not seen the change wrote 12 tasks (`calendar-blind`), with relative dates,
+a clash, a missing time and moving an appointment:
+
+| Typed, one run each | `22430a2` | broad version | `b27b087` |
+|---|---|---|---|
+| Passed | 1/12 | 1/12 | 2/12 |
+| Said "done" when it was not | 4 | 4 | 3 |
+
+- The change does not apply to any of these requests, which say things like "put that on my calendar". The extra pass is probably chance.
+- The false reports were a wrong end time, a trip saved in the wrong year, a call given a made-up time (and in two of the three
+  runs not even saved), and a court that was never booked.
+- In five tasks the agent asked for permission and the test said no. With yes, all five still failed on both earlier versions.
+- The set was new only for the first two columns.
+
+Known sets before and after, typed:
+
+| Set | `22430a2` | `b27b087` |
+|---|---|---|
+| notifications task, 8 repeats | 8/8 | 8/8 * |
+| tuned | 20/20 | 20/20 * |
+| held-out | 9/10 | 9/10 * |
+| final | 12/12 | 12/12 * |
+| blind, 3 runs | 12, 12, 12 of 12 | 12, 11, 12 of 12 |
+| stop-dev, 3 runs | 14, 14, 14 of 16 | 14, 14, 14 of 16 |
+| stop-blind | 13/16 | 13/16 * |
+| claim-blind | 14/16 | 14/16 * |
+| final-blind (seen) | 13/16 | 13/16 * |
+| "I need a table" tasks, 3 runs | 27/27 | 27/27 |
+
+\* Run on the code just before the last fixes, which do not change how these requests are read. In that round the booking tasks
+passed 42/45, and blind and stop-dev were one lower, so those sets were run again. The miss in blind (`b_support`) comes and goes
+on either version.
 
 ### Inside or terrace
 
@@ -166,7 +223,7 @@ Eight of the nine failures are the skipped choice between inside and terrace, fi
 last step that the test allows. "I need a table for six on the terrace" passed all three runs.
 
 - A request in unusual wording can still be missed. The agent may then stop without booking, but should say so.
-- "Make a booking in my calendar" can end with "could not confirm" although the event was saved.
+- "Make a booking in my calendar" could end with "could not confirm" although the event was saved. Fixed since, see above.
 - These tasks were written together with the fix, and all sets below were seen before. The results show that nothing got
   worse, not how it does on new pages.
 
