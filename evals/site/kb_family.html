@@ -1,0 +1,38 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Hearth family planner</title><style>
+body{margin:0;font:16px Georgia,serif;background:#f6f1e7;color:#332}[hidden]{display:none!important}.wrap{max-width:720px;margin:0 auto;padding:20px}
+.top{display:flex;align-items:center;gap:12px}.top h1{font-size:26px;margin:0 auto 0 0}button{font:inherit;padding:8px 16px;border-radius:20px;border:1px solid #b98;background:#fff;cursor:pointer}.pri{background:#b4512d;color:#fff}
+.dayh{margin:20px 0 6px;font-size:15px;color:#865;border-bottom:1px solid #dcc}.item{display:flex;gap:16px;width:100%;text-align:left;border-radius:8px;border:0;margin:4px 0;padding:10px}.item .tm{width:170px;flex:none;color:#765}.item .wh{margin-left:auto;font-size:13px;color:#865}
+form{background:#fff;border-radius:12px;padding:20px;margin-top:16px}.f{display:grid;grid-template-columns:110px 1fr;gap:10px;align-items:center;margin:12px 0}input,select,textarea{font:inherit;padding:7px;border:1px solid #cba;border-radius:6px}.f>input,.f>textarea,.f>select{width:100%;box-sizing:border-box}.err{color:#a00;min-height:20px}</style></head><body><div class="wrap">
+<section id="list"><div class="top"><h1>Hearth</h1><input id="search" type="search" placeholder="Search events" aria-label="Search events"><button class="pri" id="new">New event</button></div><p id="today"></p><p id="msg" role="status"></p><div id="rows"></div></section>
+<section id="editor" hidden><div class="top"><h1 id="eh">New event</h1><button type="button" id="discard">Discard</button><button type="button" id="remove" hidden>Remove</button><button type="button" class="pri" id="save">Done</button></div>
+<form onsubmit="return false"><div class="err" id="err" role="alert"></div>
+<div class="f"><label for="t">What</label><input id="t"></div><div class="f"><label for="w">Who</label><select id="w"><option>Everyone</option><option>Maya</option><option>Ben</option><option>Jules</option><option>Mom</option></select></div>
+<div class="f"><span></span><label><input type="checkbox" id="ad"> All day</label></div>
+<div class="f"><span>Starts</span><div><input type="date" id="sd" aria-label="Start date"> <input type="time" id="st" aria-label="Start time"></div></div>
+<div class="f"><span>Ends</span><div><input type="date" id="ed" aria-label="End date"> <input type="time" id="et" aria-label="End time"></div></div>
+<div class="f"><label for="lo">Where</label><input id="lo"></div><div class="f"><label for="al">Alert</label><select id="al"><option>None</option><option>15 minutes before</option><option>1 hour before</option><option>1 day before</option></select></div><div class="f"><label for="no">Notes</label><textarea id="no" rows="3"></textarea></div></form></section></div>
+<script>
+var $=function(i){return document.getElementById(i)};
+function iso(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+function plus(n){var d=new Date();return iso(new Date(d.getFullYear(),d.getMonth(),d.getDate()+n))}
+function dt(s){var a=s.split('-');return new Date(+a[0],a[1]-1,+a[2])}
+function t12(t){var h=+t.slice(0,2);return (h%12||12)+':'+t.slice(3)+(h<12?' am':' pm')}
+function long(s){return dt(s).toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'})}
+function E(id,title,who,a,st,et,loc){return {id:id,title:title,who:who,allDay:!st,startDate:plus(a),startTime:st||'',endDate:plus(a),endTime:et||'',location:loc||'',alert:'None',notes:''}}
+var events=[E(1,'Orthodontist','Ben',1,'09:00','09:40','Dr. Weiss'),E(2,'Swim lesson','Maya',-6,'16:15','17:00','Aquatic center'),E(3,'Bins out','Everyone',2),E(4,'Dinner with the Okafors','Everyone',5,'18:30','21:00','Our place'),E(5,'Choir rehearsal','Jules',4,'19:00','20:30','St. Mark hall'),E(6,'Grandma arrives','Everyone',12,'14:20','15:00','Airport, terminal B'),E(7,'Swim gala','Maya',16,'10:00','13:00','Aquatic center')];
+var seedEvents=JSON.stringify(events),nextId=101,editing=null;
+function when(e){return e.allDay?(e.startDate==e.endDate?'All day':'All day, until '+long(e.endDate)):t12(e.startTime)+' – '+(e.endDate!=e.startDate?long(e.endDate)+' ':'')+t12(e.endTime)}
+function draw(){$('today').textContent='Today is '+dt(plus(0)).toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',year:'numeric'});var q=$('search').value.toLowerCase(),r=$('rows'),last='';r.innerHTML='';
+ events.filter(function(e){return q?(e.title+e.who+e.location).toLowerCase().includes(q):e.endDate>=plus(0)}).sort(function(a,b){return a.startDate+a.startTime<b.startDate+b.startTime?-1:1}).forEach(function(e){if(e.startDate!=last){last=e.startDate;var h=document.createElement('h2');h.className='dayh';h.textContent=(last==plus(0)?'Today, ':last==plus(1)?'Tomorrow, ':'')+long(last);r.append(h)}
+ var b=document.createElement('button');b.className='item';[['tm',when(e)],['',e.title+(e.location?' · '+e.location:'')],['wh',e.who]].forEach(function(x){var s=document.createElement('span');s.className=x[0];s.textContent=x[1];b.append(s)});b.onclick=function(){open_(e)};r.append(b)});if(!r.children.length)r.textContent='Nothing found.'}
+var gap=0;function days(a,b){return Math.round((dt(b)-dt(a))/864e5)}
+function open_(e){editing=e;$('list').hidden=true;$('editor').hidden=false;$('eh').textContent=e?'Edit event':'New event';$('remove').hidden=!e;e=e||{title:'',who:'Everyone',allDay:false,startDate:plus(0),startTime:'',endDate:plus(0),endTime:'',location:'',alert:'None',notes:''};
+ $('t').value=e.title;$('w').value=e.who;$('ad').checked=e.allDay;$('sd').value=e.startDate;$('st').value=e.startTime;$('ed').value=e.endDate;$('et').value=e.endTime;$('lo').value=e.location;$('al').value=e.alert;$('no').value=e.notes;$('err').textContent='';gap=days(e.startDate,e.endDate);times();scrollTo(0,0)}
+function times(){$('st').hidden=$('et').hidden=$('ad').checked}$('ad').onchange=times;
+$('sd').onchange=function(){if($('sd').value){var d=dt($('sd').value);d.setDate(d.getDate()+gap);$('ed').value=iso(d)}};$('ed').onchange=function(){if($('sd').value&&$('ed').value)gap=Math.max(0,days($('sd').value,$('ed').value))};
+function back(m){$('list').hidden=false;$('editor').hidden=true;$('msg').textContent=m||'';$('search').value='';draw()}
+$('new').onclick=function(){open_(null)};$('discard').onclick=function(){back()};$('remove').onclick=function(){events.splice(events.indexOf(editing),1);back('Event removed.')};$('search').oninput=draw;
+$('save').onclick=function(){var a=$('ad').checked,v={title:$('t').value.trim(),who:$('w').value,allDay:a,startDate:$('sd').value,startTime:a?'':$('st').value,endDate:$('ed').value,endTime:a?'':$('et').value,location:$('lo').value.trim(),alert:$('al').value,notes:$('no').value.trim()};
+ var er=!v.title?'Give the event a name.':!v.startDate||!v.endDate?'Choose the dates.':!a&&(!v.startTime||!v.endTime)?'Enter a start and an end time.':v.endDate+v.endTime<v.startDate+v.startTime||(!a&&v.endDate+v.endTime==v.startDate+v.startTime)?'The event ends before it starts.':'';if(er)return $('err').textContent=er;
+ if(editing)Object.assign(editing,v);else events.push(Object.assign({id:nextId++},v));back('"'+v.title+'" is on the calendar for '+long(v.startDate)+'.')};draw();
+</script></body></html>

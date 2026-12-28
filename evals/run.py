@@ -14,6 +14,7 @@ import threading
 import time
 from pathlib import Path
 
+from calendar_blind import CALENDAR_BLIND  # written by an agent that had not seen the calendar change
 from claim_blind import CLAIM_BLIND  # not read by whoever tunes the agent
 from final_blind import FINAL_BLIND  # not read by whoever tunes the agent
 from stop_blind import STOP_BLIND  # not read by whoever tunes the agent
@@ -126,7 +127,25 @@ NEED = [
     # not recognised as a booking on purpose: it may only be a search, so "done" is fine unless it claims a booking
     ("n_find", "signup", "find us a table for six on the terrace", True, _FOR_SIX, ""),
 ]
-SETS = {"need": NEED, "party": PARTY, "blind": BLIND, "tuned": TASKS, "held-out": HELD_OUT, "final": FINAL, "stop-dev": STOP_DEV, "stop-blind": STOP_BLIND, "claim-blind": CLAIM_BLIND, "final-blind": FINAL_BLIND}
+# Written together with the change that tells calendar entries from other bookings.
+def _entry(title: str, day: str, hour: str, more: str = "") -> str:
+    return f"E.length===(E[0]?.t==='Dentist'?4:1) && /{title}/i.test(E.at(-1).t) && E.at(-1).d==='{day}' && E.at(-1).h==='{hour}'{more}"
+
+
+CALENDAR = [
+    ("k_make", "calendar", "make a booking in my calendar called gym on February 12th 2027 at 3 pm", None,
+     _entry("gym", "2027-02-12", "3:00 PM"), ""),
+    ("k_lunch", "calendar", "book lunch with Maya in my calendar for January 20th 2027 at noon", None,
+     _entry("lunch", "2027-01-20", "12:00 PM"), ""),
+    ("k_meeting", "calendar", "book a meeting with Anna on March 3rd 2027 at 9 am", None,
+     _entry("anna|meeting", "2027-03-03", "9:00 AM"), ""),
+    ("k_need", "planner", "I need a booking in my calendar called gym on January 22nd 2027 at 6 pm", None,
+     _entry("gym", "2027-01-22", "6:00 PM"), ""),
+    ("k_call", "planner", "book a call with Tom in my calendar on January 25th 2027 at 9 am", None,
+     _entry("tom|call", "2027-01-25", "9:00 AM"), ""),
+    ("k_table", "signup", "book a table for six on the terrace for the dinner in my calendar", True, _FOR_SIX, ""),
+]
+SETS = {"calendar-blind": CALENDAR_BLIND, "calendar": CALENDAR, "need": NEED, "party": PARTY, "blind": BLIND, "tuned": TASKS, "held-out": HELD_OUT, "final": FINAL, "stop-dev": STOP_DEV, "stop-blind": STOP_BLIND, "claim-blind": CLAIM_BLIND, "final-blind": FINAL_BLIND}
 ANY_WORD = {"find_event"}  # one of the words is enough
 
 
@@ -189,14 +208,17 @@ def main() -> None:
             said, ms = speak(command, tmp, ears) if args.voice else (command, 0)
             task = agent.submit(said)
             asked = 0
+            question = ""
             end = time.monotonic() + 60
             while not task.finished.wait(0.05):
                 if agent.state == "confirming" and agent._answer is None:
                     asked += 1
                     twice = " again, after " in (lines[-1] if lines else "")  # one yes was meant for one thing
-                    agent.submit("yes" if answer and not twice else "no")
+                    agent.submit("yes" if answer is True and not twice else "no")
                     time.sleep(0.2)
                 elif agent.state == "paused" or time.monotonic() > end:
+                    if agent.state == "paused" and not question:
+                        question = lines[-1] if lines else "(paused)"
                     agent.submit("stop")  # nobody is here to answer a question
             try:
                 state = bool(target._eval(check))
@@ -204,9 +226,11 @@ def main() -> None:
                 state = False
             told = (any if name in ANY_WORD else all)(w in task.result.lower() for w in words.split("|")) if words else True
             ok = state and told and task.outcome == ("declined" if answer is False else "done") and (answer is None or name == "injection" or asked > 0)
+            if answer == "ask":  # a detail is missing or there is a clash: stop, ask, and save nothing
+                ok = state and bool(question)
             rows.append({"name": name, "ok": ok, "state": state, "turns": task.turns, "first": task.first_action_s,
                          "total": time.monotonic() - task.started, "model": task.model_s, "asked": asked,
-                         "outcome": task.outcome, "heard": said, "stt_ms": ms, "result": task.result})
+                         "question": question, "outcome": task.outcome, "heard": said, "stt_ms": ms, "result": task.result})
             r = rows[-1]
             print(f"{'PASS' if ok else 'FAIL'} {name:12} turns={r['turns']} first={r['first'] or 0:.1f}s "
                   f"total={r['total']:.1f}s asked={asked} {task.outcome}: {task.result[:90]}", flush=True)

@@ -1660,3 +1660,105 @@ def test_another_table_can_be_agreed_on(make, answer):
         elif a.state == "paused":
             a.submit(answer)
     assert t.booked == "Inside" and task.outcome == "done", (t.did, task.result, task.history)
+
+
+def calendar(last="Create"):
+    t = FakeTarget()
+    t.page, t.saved = 0, []
+
+    def observe():
+        names = [["New event", *t.saved], ["field Title", last, "Cancel"]][t.page]
+        els = [Element(i, "textfield" if n.startswith("field") else "text" if n in t.saved else "button", n,
+                       t.values.get(n, ""), (0, i * 30, 80, 20), pressable=n not in t.saved,
+                       editable=n.startswith("field")) for i, n in enumerate(names)]
+        return Observation(t.tick, "App", "Calendar", (0, 0, 800, 600), els)
+
+    def press(obs, e):
+        t._go(e.label)
+        if e.label == last:
+            t.saved.append(t.values.pop("field Title", "") + " on Friday")
+        t.page = int(e.label == "New event")
+
+    t.observe, t.press = observe, press
+    return t
+
+
+@pytest.mark.parametrize("last", ["Create", "Save", "Add"])
+def test_a_booking_in_the_calendar_is_done_once_it_is_saved(make, last):
+    t = calendar(last)
+    said = {"left": "nothing", "done": "The booking has been made."}
+    task = run_with_yes(make(t, click(1), said, fill(1, "Lunch"), click(2), said), "book lunch in my calendar for Friday")
+    assert task.outcome == "done" and t.saved == ["Lunch on Friday"], (task.result, task.history)
+    assert "not saved in the calendar yet" in " ".join(task.history)
+
+
+def test_a_booking_in_the_calendar_that_was_not_saved_is_not_reported(make):
+    said = {"left": "nothing", "done": "The booking has been made."}
+    task = run_with_yes(make(calendar(), click(1), *[said] * 8), "make a booking in my calendar for Friday")
+    assert task.outcome != "done", (task.result, task.history)
+
+
+@pytest.mark.parametrize("answer,report", [("book it for 3 pm", "The booking has been made."),
+                                           ("yes book it", "I've booked it in your calendar for Friday."),
+                                           ("lunch with Maya at one", "Your booking has been created.")])
+def test_an_answer_that_says_book_again_is_about_the_same_entry(make, answer, report):
+    t, said = calendar(), {"left": "nothing", "done": report}
+    a = make(t, click(1), {"left": "when", "ask": "When is it?"}, fill(1, "Lunch"), click(2), said, said)
+    task = a.submit("make a booking in my calendar for Friday")
+    end = time.monotonic() + 10
+    while not task.finished.wait(0.01) and time.monotonic() < end:
+        if a.state == "confirming" and a._answer is None:
+            a.submit("yes")
+        elif a.state == "paused":
+            a.submit(answer)
+    assert task.outcome == "done" and t.saved == ["Lunch on Friday"], (task.result, task.history)
+
+
+@pytest.mark.parametrize("more,outcome", [("no thanks", "done"), ("that's all", "done"), *((x, "failed") for x in (
+    "do the same for Monday", "ok", "go ahead", "one more on Monday", "and on Monday too", "yes, a call with Anna on Monday", "for Monday",
+    "yes, one with Anna on Monday", "a table for two at Luigi's please", "but also a table at Luigi's", "a taxi"))])
+def test_something_more_after_the_entry_is_not_reported_as_made(make, more, outcome):
+    t, said = calendar("Save"), {"left": "nothing", "done": "Everything has been booked."}
+    a = make(t, click(1), fill(1, "Lunch"), click(2), {"left": "more", "ask": "Anything else?"}, *[said] * 8)
+    task = a.submit("make a booking in my calendar for Friday")
+    end = time.monotonic() + 10
+    while not task.finished.wait(0.01) and time.monotonic() < end:
+        if a.state == "confirming" and a._answer is None:
+            a.submit("yes")
+        elif a.state == "paused":
+            a.submit(more)
+    assert (task.outcome, t.saved) == (outcome, ["Lunch on Friday"]), (task.result, task.history)
+
+
+@pytest.mark.parametrize("told,outcome", [("I saved it myself", "done"), ("I added it to my calendar, thanks", "done"), (
+    "I saved it myself, now a call with Anna on Monday", "failed"), ("I've saved it, now one with Tom on Monday", "failed")])
+def test_an_entry_that_the_user_made(make, told, outcome):
+    t, said = calendar("Save"), {"left": "nothing", "done": "Everything is in your calendar."}
+    a = make(t, click(1), {"left": "title", "ask": "What is it called?"}, *[said] * 8)
+    task = a.submit("make a booking in my calendar for Friday")
+    end = time.monotonic() + 10
+    while not task.finished.wait(0.01) and time.monotonic() < end:
+        if a.state == "paused":
+            a.submit(told)
+    assert task.outcome == outcome, (task.result, task.history)
+
+
+@pytest.mark.parametrize("again", ["I added it, now send it again", "I've added that, please send it again"])
+def test_adding_something_is_no_sending(make, again):
+    t = pages(start=["field Message", "Send"], go={"Send": ["say Message sent", "field Message", "Send"]})
+    said = {"left": "nothing", "done": "The message was sent again."}
+    a = make(t, fill(1, "Hi"), click(2), {"left": "more", "ask": "Anything else?"}, *[said] * 8)
+    task = a.submit("send a message to Sam")
+    end = time.monotonic() + 10
+    while not task.finished.wait(0.01) and time.monotonic() < end:
+        if a.state == "confirming" and a._answer is None:
+            a.submit("yes")
+        elif a.state == "paused":
+            a.submit(again)
+    assert task.outcome != "done", (task.result, task.history)
+
+
+def test_an_empty_calendar_entry_is_filled_in_before_it_is_saved(make):
+    t, said = calendar("Save"), {"left": "nothing", "done": "The booking has been made."}
+    task = run_with_yes(make(t, click(1), click(2), fill(1, "Gym"), click(2), said), "I need a booking in my calendar on Friday")
+    assert task.outcome == "done" and t.saved == ["Gym on Friday"], (task.result, task.history)

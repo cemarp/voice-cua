@@ -1,0 +1,48 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Tandem – Work week</title><style>
+body{margin:0;font:13px "Segoe UI",system-ui;color:#222;background:#f3f4f6}[hidden]{display:none!important}header{background:#1f2937;color:#fff;display:flex;gap:10px;align-items:center;padding:9px 14px}header h1{font-size:16px;margin:0 14px 0 0}button{font:inherit;cursor:pointer;padding:5px 11px;border-radius:3px;border:1px solid #aab;background:#fff}
+.pri{background:#0f6cbd;color:#fff;border-color:#0f6cbd}main{display:flex}#wk{flex:1;display:grid;grid-template-columns:52px repeat(7,1fr);background:#fff;position:relative}.h{padding:6px;text-align:center;border-bottom:1px solid #ccc}.h.now{color:#0f6cbd;font-weight:700}
+.col{position:relative}.hr{height:44px;font-size:11px;color:#777;text-align:right;padding-right:5px}.cell{display:block;width:100%;height:22px;border:0;border-left:1px solid #e5e7eb;border-bottom:1px solid #e5e7eb;border-radius:0;background:transparent;padding:0;box-sizing:border-box}.cell:hover{background:#eaf3fb}.hr{box-sizing:border-box}
+.ev{position:absolute;left:3px;right:6px;background:#cfe4f7;border:0;border-left:4px solid #0f6cbd;text-align:left;padding:1px 4px;font-size:11px;overflow:hidden;line-height:13px}
+#panel{width:300px;flex:none;background:#fff;border-left:1px solid #ccc;padding:12px 16px;position:sticky;top:0;align-self:flex-start}#panel>div>label,.lb{display:block;margin:9px 0 3px;font-weight:600}input[type=date],#sub,select{font:inherit;padding:5px;width:100%;box-sizing:border-box}.ppl label{display:block;margin:3px 0}.warn{background:#fff4ce;padding:8px;margin:10px 0}.busy{color:#a33;font-size:12px}</style></head><body>
+<header><h1>Tandem</h1><button id="mk" class="pri">New meeting</button><button id="tw">This week</button><button id="pw">Previous week</button><button id="nw">Next week</button><strong id="range"></strong><span id="today" style="margin-left:auto"></span></header>
+<main><div id="wk"></div><aside id="panel"><div id="idle"><h2>Your week</h2><p id="msg" role="status"></p><p>Click a time in the week, or press New meeting.</p></div>
+<div id="info" hidden><h2 id="it"></h2><div id="ib"></div><p><button id="ied">Change</button> <button id="irm">Remove</button> <button id="icl">Close</button></p></div>
+<div id="form" hidden><h2 id="fh">New meeting</h2><label for="sub">Subject</label><input id="sub"><label for="day">Day</label><input type="date" id="day"><label for="st">Start</label><select id="st"></select><label for="ln">Length</label><select id="ln"><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="45">45 minutes</option><option value="60">1 hour</option><option value="90">1 hour 30 minutes</option><option value="120">2 hours</option></select>
+<div class="lb">Invite</div><div class="ppl" id="ppl"></div><label for="room">Room</label><select id="room"><option value="">No room</option><option>Alder (4 people)</option><option>Birch (8 people)</option><option>Cedar (14 people)</option></select><div class="warn" id="warn" role="alert" hidden></div><p><button class="pri" id="go">Schedule</button> <button id="any" hidden>Schedule anyway</button> <button id="no">Cancel</button></p></div></aside></main>
+<script>
+var $=function(i){return document.getElementById(i)};
+function iso(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+function dt(s){var a=s.split('-');return new Date(+a[0],a[1]-1,+a[2])}function add(s,n){var d=dt(s);d.setDate(d.getDate()+n);return iso(d)}
+var now=iso(new Date());function plus(n){return add(now,n)}function monday(s){return add(s,-((dt(s).getDay()+6)%7))}
+function mins(t){return +t.slice(0,2)*60+ +t.slice(3)}function hm(m){return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0')}
+function t12(t){var h=+t.slice(0,2);return (h%12||12)+':'+t.slice(3)+(h<12?' AM':' PM')}
+function long(s){return dt(s).toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'})}
+var people=['Ana Ruiz','Dana Whitfield','Marcus Bell','Priya Raman','Tomas Lindgren'];
+var thu=1;while(dt(plus(thu)).getDay()!=4)thu++;
+var events=[],nid=1;function M(s,d,t,l,g,r){events.push({id:nid++,subject:s,date:d,start:t,length:l,guests:g||[],room:r||''})}
+for(var i=0;i<14;i++){var q=add(monday(now),i);if(dt(q).getDay()%6)M('Team standup',q,'09:15',15,['Ana Ruiz','Marcus Bell'])}
+M('Budget sync',plus(1),'10:30',60,['Tomas Lindgren'],'Alder (4 people)');M('Support handoff',plus(thu),'13:00',45,['Ana Ruiz']);M('Design critique',plus(thu),'14:30',45,['Tomas Lindgren'],'Cedar (14 people)');M('Vendor call',plus(2),'16:00',30);M('Expense reports',plus(0),'15:00',30);
+var busy=[{who:'Marcus Bell',date:plus(thu),start:'15:00',length:60},{who:'Priya Raman',date:plus(thu),start:'11:00',length:60},{who:'Dana Whitfield',date:plus(1),start:'14:00',length:60}];
+var seedEvents=JSON.stringify(events),nextId=101,wk=monday(now),editing=null,sel=null;
+for(var m=480;m<1080;m+=15)$('st').add(new Option(t12(hm(m)),hm(m)));
+people.forEach(function(p){var l=document.createElement('label'),c=document.createElement('input'),b=document.createElement('span');c.type='checkbox';c.value=p;c.onchange=check;b.className='busy';l.append(c,' '+p+' ',b);$('ppl').append(l)});
+function hit(a,b){return a.date==b.date&&mins(a.start)<mins(b.start)+b.length&&mins(b.start)<mins(a.start)+a.length}
+function span(e){return t12(e.start)+' – '+t12(hm(mins(e.start)+e.length))}
+function draw(){$('today').textContent='Today: '+dt(now).toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',year:'numeric'});$('range').textContent=dt(wk).toLocaleDateString('en-US',{month:'short',day:'numeric'})+' – '+dt(add(wk,6)).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
+ var g=$('wk');g.innerHTML='<div class="h"></div>';for(var i=0;i<7;i++){var s=add(wk,i),h=document.createElement('div');h.className='h'+(s==now?' now':'');h.textContent=dt(s).toLocaleDateString('en-US',{weekday:'short',month:'numeric',day:'numeric'});g.append(h)}
+ var a=document.createElement('div');for(var h2=8;h2<18;h2++){var x=document.createElement('div');x.className='hr';x.textContent=(h2%12||12)+(h2<12?' AM':' PM');a.append(x)}g.append(a);
+ for(i=0;i<7;i++)(function(s){var c=document.createElement('div');c.className='col';for(var h=8;h<18;h+=.5)(function(h){var b=document.createElement('button');b.className='cell';b.setAttribute('aria-label',long(s)+', '+t12(hm(h*60)));b.onclick=function(){form(null,s,hm(h*60))};c.append(b)})(h);
+  events.filter(function(e){return e.date==s}).forEach(function(e){var b=document.createElement('button');b.className='ev';b.style.top=(mins(e.start)-480)*44/60+'px';b.style.height=Math.max(14,e.length*44/60-1)+'px';b.textContent=e.subject;b.title=e.subject+', '+span(e);b.setAttribute('aria-label',e.subject+', '+long(s)+', '+span(e));b.onclick=function(){info(e)};c.append(b)});g.append(c)})(add(wk,i))}
+function show(k){['idle','info','form'].forEach(function(x){$(x).hidden=x!=k})}
+function info(e){sel=e;show('info');$('it').textContent=e.subject;$('ib').innerHTML='';[long(e.date),span(e),e.guests.length?'With '+e.guests.join(', '):'',e.room].filter(Boolean).forEach(function(t){var d=document.createElement('div');d.textContent=t;$('ib').append(d)})}
+function form(e,d,t){editing=e;show('form');$('fh').textContent=e?'Change meeting':'New meeting';$('sub').value=e?e.subject:'';$('day').value=e?e.date:d;$('st').value=e?e.start:t;$('ln').value=e?e.length:60;$('room').value=e?e.room:'';document.querySelectorAll('#ppl input').forEach(function(c){c.checked=!!e&&e.guests.includes(c.value)});check();$('sub').focus()}
+function val(){return {subject:$('sub').value.trim(),date:$('day').value,start:$('st').value,length:+$('ln').value,guests:[].filter.call(document.querySelectorAll('#ppl input'),function(c){return c.checked}).map(function(c){return c.value}),room:$('room').value}}
+function clashes(v){return events.filter(function(e){return e!=editing&&hit(e,v)})}
+function check(){var v=val(),c=clashes(v);$('any').hidden=true;$('go').hidden=false;$('warn').hidden=!c.length;$('warn').textContent=c.length?'You already have '+c.map(function(e){return e.subject+' ('+span(e)+')'}).join(' and ')+' at this time.':'';
+ document.querySelectorAll('#ppl label').forEach(function(l){var p=l.querySelector('input').value;l.querySelector('span').textContent=busy.some(function(b){return b.who==p&&hit(b,v)})?'busy then':''})}
+['day','st','ln'].forEach(function(k){$(k).onchange=check});
+function put(){var v=val();if(editing)Object.assign(editing,v);else events.push(Object.assign({id:nextId++},v));wk=monday(v.date);show('idle');$('msg').textContent=v.subject+' is scheduled for '+long(v.date)+', '+span(v)+'.';draw()}
+$('go').onclick=function(){var v=val();if(!v.subject||!v.date){$('warn').hidden=false;$('warn').textContent=v.subject?'Choose a day.':'Enter a subject.';return}if(clashes(v).length){check();$('go').hidden=true;$('any').hidden=false;return}put()};$('any').onclick=put;$('no').onclick=function(){show('idle')};
+$('mk').onclick=function(){form(null,now,'09:00')};$('icl').onclick=function(){show('idle')};$('ied').onclick=function(){form(sel)};$('irm').onclick=function(){events.splice(events.indexOf(sel),1);show('idle');$('msg').textContent='Meeting removed.';draw()};
+$('tw').onclick=function(){wk=monday(now);draw()};$('pw').onclick=function(){wk=add(wk,-7);draw()};$('nw').onclick=function(){wk=add(wk,7);draw()};draw();
+</script></body></html>

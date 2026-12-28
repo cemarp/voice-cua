@@ -66,10 +66,10 @@ def screen(*items, window="W"):
     for i, item in enumerate(items):
         role, _, label = item.partition(" ")
         role = {"field": "textfield", "search": "searchbox"}.get(role, role)
-        if role not in ("button", "link", "textfield", "searchbox", "radio", "tab"):
+        if role not in ("button", "link", "textfield", "searchbox", "radio", "tab", "menuitem"):
             role, label = "text", item
         label, _, value = label.partition("=")
-        out.append(Element(i, role, label, value, (0, i * 30, 80, 20), pressable=role in ("button", "link", "tab"),
+        out.append(Element(i, role, label, value, (0, i * 30, 80, 20), pressable=role in ("button", "link", "tab", "menuitem"),
                            editable=role in ("textfield", "searchbox")))
     return Observation(1, "App", window, (0, 0, 800, 600), out)
 

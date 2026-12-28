@@ -64,8 +64,10 @@ class Task:
     question: set[str] = field(default_factory=set)  # buttons of a question that the last press brought up
     unsaved: list[str] = field(default_factory=list)  # fields changed on this page and not kept yet, as far as is known
     miscounts: int = 0  # steps held back because the number of people was not the one asked for
+    blanks: int = 0  # times that saving an empty calendar entry was held back
     unseated: int = 0  # steps held back because the seating asked for was not chosen
     own_count: bool = False  # the number of people on screen is the user's own affair now
+    entry_over: bool = False  # the calendar entry was saved and something else was asked for since
     took_over: bool = False  # the user had control for a while and may have done some of it
     final: Observation | None = None  # the screen after an agreed step that left nothing more to fill in or press
     again: list = field(default_factory=list)  # what was left out before "done" was refused on this screen
@@ -100,12 +102,12 @@ class Task:
 
     @property
     def owed(self) -> dict[str, int]:
-        return claims.owed([self.request, *self.added])
+        return claims.owed([self.request, *self.added], entry=not self.entry_over)
 
     @property
     def missing(self) -> set[str]:
         """Kinds of step the user asked for that have not visibly happened."""
-        return self.record.missing(claims.owed([self.request, *self.added]))
+        return self.record.missing(self.owed)
 
 
 class Agent:
@@ -174,8 +176,12 @@ class Agent:
                     return None
                 self.task = Task(text)
             elif word != "resume":
+                did = claims.by_user(text, "plan" in self.task.owed)
+                if "plan" in did or self.task.record.taken.get("plan") or "plan" in self.task.owed and (
+                        self.task.took_over or self._pause_why == "takeover"):  # anything more is not it
+                    self.task.entry_over = self.task.entry_over or not claims.plans.is_thanks(text)
                 self.task.added.append(text)
-                if did := claims.by_user(text):
+                if did:
                     self.task.record.count(did)
                 else:
                     self.task.record.forget(claims.owed([text], needs=False))  # "send it again" needs a new one
@@ -186,6 +192,7 @@ class Agent:
                 self._cancel.set()  # queued steps were planned for the old request
                 self.target.halt("steer")
             elif self._state == "paused" and self._pause_why == "question":  # "go ahead" is the answer
+                self.task.entry_over = self.task.entry_over or bool(self.task.record.taken.get("plan"))
                 self.task.added.append(text)
                 self.task.since = 0
             if self._pause_why == "takeover":  # the user may have done it
@@ -438,7 +445,7 @@ class Agent:
             return "that was the example text, not a report. Say what happened here"
         if skipped := self._skipped(task, obs):
             return skipped
-        want = claims.owed([task.request, *task.added])
+        want = task.owed
         if task.record.maybe:
             task.record.count(claims.shown(task.record.maybe, obs))
         stuck = self._stuck(task, obs)
@@ -498,6 +505,8 @@ class Agent:
     def _made_up(self, task: Task, obs: Observation, report: str) -> bool:
         """Whether the report claims a booking that was never made. The request may ask for one in words that `owed`
         does not know. A last step that the user agreed to may be the booking, whatever the screen calls it."""
+        if "plan" in task.owed:
+            return False  # that is checked by what was saved
         final = task.final and not claims.leads_on(task.final, obs, {"buy"}, "", task.words)  # or it loaded slowly
         return (claims.says_booked(task.words, report) and not task.record.taken.get("buy") and not task.took_over
                 and not final and not claims.shown({"buy"}, obs) and not people.confirmed(obs))
@@ -542,7 +551,7 @@ class Agent:
         notes = [f"I left out: {task.skipped}"] if closing else []
         if keep := self._unkept(task, obs):
             notes.append(f'I did not press "{keep}", so the change may not be saved')
-        for k, (n, m) in task.record.short(claims.owed([task.request, *task.added])).items():
+        for k, (n, m) in task.record.short(task.owed).items():
             notes.append(f"I only saw {n} of {m} being {claims.verb(k)}")
         return f" ({'. '.join(notes)}.)" if notes else ""
 
@@ -665,6 +674,11 @@ class Agent:
             if wanted and (skipped := self._skipped(task, obs, wanted)):
                 task.history.append(describe(step, e, beside) + _HELD + skipped)
                 return
+            if "plan" in wanted and task.blanks < 2 and (empty := claims.saves_blank(step, e, obs)):
+                task.blanks += 1
+                task.history.append(f'{describe(step, e, beside)}{_HELD}"{empty}" is still empty. Fill in the form '
+                                    "with what the user asked for first")
+                return
             obs = self._act(task, obs, step, e, near=beside)
             if task.last_useless and step["do"] != "key":
                 return  # the plan assumed an effect that did not happen
@@ -782,7 +796,7 @@ class Agent:
         task.since += not same
         if not same:
             known = sum(task.record.taken.values())
-            task.record.note(step, e, risk, obs, after, unsure=task.unsure)
+            task.record.note(step, e, risk, obs, after, unsure=task.unsure, plan="plan" in task.owed)
             told = sum(task.record.taken.values()) > known
             if (not told and e is not None and (e.editable or e.role in _SWITCHES) and _named(task, e)
                     and claims.comes_before(e.label, {"save"}, task.words)):
@@ -799,7 +813,7 @@ class Agent:
                     task.unsaved.append(at.label or at.role)
             elif step["do"] not in ("scroll", "wait"):  # "Add" has taken what was typed, or it is another page
                 task.unsaved.clear()
-            asks = risk and not told and (task.missing or not claims.owed([task.request, *task.added]))
+            asks = risk and not told and (task.missing or not task.owed)
             task.question = claims.question(obs, after) if asks else set()
             # The way on may only show up later, on a slow page. A guess is also dropped when another step finds it.
             for k in [*task.unclear]:

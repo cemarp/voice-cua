@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from . import plans
 from .safety import harmless
 from .types import Element, Observation
 
@@ -87,7 +88,10 @@ KINDS = (
          _re(r"\b(buy(ing)?|purchas(e|ing)|pay(ing)?|order(ing)?|plac(e|ing)( \w+)? order|check(ing)? ?out|"
              r"book(ing)?|reserv(e|ing))\b")),
 )
-_BY_NAME = {k.name: k for k in KINDS}
+# An entry in a calendar. Kept apart, since "Create" and "Add" mean something only to those who asked for one.
+PLAN = Kind("plan", "saved in the calendar", _re(r"(?!)"), _re(r"\b(book|reserve)\b"), plans.MAKES, plans.OPENS,
+            plans.NEWS, _re(r"(?!)"))
+_BY_NAME = {k.name: k for k in (*KINDS, PLAN)}
 
 # reading the request -----------------------------------------------------------------
 
@@ -193,9 +197,10 @@ def _clauses(text: str) -> list[tuple[int, str]]:
     return out
 
 
-def owed(texts: list[str], needs: bool = True) -> dict[str, int]:
+def owed(texts: list[str], needs: bool = True, entry: bool = True) -> dict[str, int]:
     """How many steps of each kind a request, with what was added to it, asks for and does not rule out. Without
-    `needs`, only commands count: "we need a table by the window" is no order to book once more."""
+    `needs`, only commands count: "we need a table by the window" is no order to book once more. Without `entry`,
+    nothing is read as a calendar entry."""
     wanted: dict[str, int] = {}
     for text in texts:
         said, text = text, _REMIND.sub(" please ", text)
@@ -207,6 +212,8 @@ def owed(texts: list[str], needs: bool = True) -> dict[str, int]:
             wanted.setdefault("buy", 1)
         for name in barred(text):
             wanted.pop(name, None)
+    if needs and entry and wanted.get("buy") == 1 and wanted.keys() <= {"buy", "save"} and plans.is_entry(texts):
+        return {"plan": 1}  # "and save it" is the same entry
     return wanted
 
 
@@ -279,10 +286,11 @@ def barred(text: str) -> set[str]:
     return out
 
 
-def by_user(text: str) -> set[str]:
-    """Kinds the user reports having done themselves, as in "I sent it myself"."""
-    return {k.name for k in KINDS if (m := re.search(r"\bi(.?ve| have)?( already| just)? (\w+)", text, re.I))
-            and k.news.fullmatch(m[3])}
+def by_user(text: str, plan: bool = False) -> set[str]:
+    """Kinds the user reports having done themselves, as in "I sent it myself". `plan` if a calendar entry is owed."""
+    did = {k.name for k in KINDS if (m := re.search(r"\bi(.?ve| have)?( already| just)? (\w+)", text, re.I))
+           and k.news.fullmatch(m[3])}
+    return did | {"plan"} if plan and (did & {"buy", "save"} or plans.BY_USER.search(text)) else did
 
 
 # reading the screen ------------------------------------------------------------------
@@ -319,6 +327,7 @@ class Record:
     opened: set[str] = field(default_factory=set)  # started, and waiting for another press
     maybe: set[str] = field(default_factory=set)  # pressed, but the screen does not say what came of it
     seen: set[tuple[str, str]] = field(default_factory=set)  # controls on earlier screens, so not a new step
+    asking: bool = False  # saving a calendar entry led to a question, such as one about a clash
 
     def missing(self, want: dict[str, int]) -> set[str]:
         return {k for k in want if not self.taken.get(k)}
@@ -336,19 +345,25 @@ class Record:
     def count(self, kinds) -> None:
         for k in kinds:
             self.taken[k] = self.taken.get(k, 0) + 1
+            self.asking = self.asking and k != "plan"
             self.opened.discard(k)
             self.maybe.discard(k)
 
     def note(self, step: dict, e: Element | None, risk: str | None, before: Observation, after: Observation,
-             unsure: bool = False) -> None:
-        """Learn from one step that changed the screen, or that the app has not answered (`unsure`)."""
+             unsure: bool = False, plan: bool = False) -> None:
+        """Learn from one step that changed the screen, or that the app has not answered (`unsure`). `plan` if a
+        calendar entry is owed."""
         self.seen |= {(o.role, o.label) for o in before.elements}
         label = ((e.label if e is not None else "") or step.get("text", "")).strip()
         combo = step.get("text", "").lower() if step["do"] == "key" else ""
         field_ = e is not None and e.editable
         presses = step["do"] in _PRESSES and not field_
+        if plan and presses and "plan" in self.opened and plans.UNSENT.fullmatch(label) and not _fields(after):
+            self.count(["plan"])
+            return
         if presses and _REFUSE.fullmatch(label) or combo in ("escape", "esc"):
             self.opened.clear()
+            self.asking = False
             return
         if not presses and not combo and step["do"] != "menu":
             return
@@ -361,7 +376,7 @@ class Record:
         hard = any(_HARD.search(t) for t in texts)  # an order number beside "card declined" is no success
         nothing = _nothing_written(before, after, label)
         yes = _AFFIRM.match(label) if presses else combo in ("return", "enter")
-        for kind in KINDS:
+        for kind in (*KINDS, PLAN) if plan else KINDS:
             sure = (presses or step["do"] == "menu") and _does(kind.sure, kind, label, e)
             weak = (presses or step["do"] == "menu") and not sure and _does(kind.weak, kind, label, e)
             if combo:
@@ -371,10 +386,39 @@ class Record:
             elif risk and yes:  # OK in a dialog that says what it agrees to
                 sure = sure or bool(kind.sure.search(risk) or kind.news.search(risk))
             answers = kind.name in self.opened and dialog and bool(yes)
+            if kind is PLAN:  # "New event" opens a form also where it is the name of the button that makes it
+                rest = [b.label for b in _buttons(after.elements)]
+                sure = sure and not plans.unfinished(label, rest)
+                weak = weak and not ("plan" in self.opened and sure)
+                loses = any(plans.LOSES.search(o.label) for o in before.elements)
+                answers = answers and not loses and (self.asking and not _fields(after) or
+                                                     bool(combo) and not any(plans.MAKES.fullmatch(x) for x in rest))
+                clash = any(plans.CLASH.search(t) for t in texts) or any(
+                    plans.OTHER_TIMES.search(o.label) for o in fresh if o.interactive)
+                stays = _form_stays(before, after, label)
+                home = any(plans.HOME.fullmatch(x) for x in rest) and not _fields(after)
+                more = (clash or any(plans.LOST.search(t) for t in texts)
+                        or any(plans.SIGN_IN.match(o.label) for o in fresh if o.interactive)
+                        # "Book" on somebody's page says little: it takes a word of success, or the calendar again
+                        or plans.STARTS.match(label) and not home and not any(plans.THANKS.search(t) for t in texts)
+                        or any(o.role == "menuitem" for o in (fresh if _fields(before) else new))
+                        or not _fields(before) and "plan" not in self.opened  # a "Create" that opens a menu
+                        # "Save anyway" beside a "Cancel" that the form had too
+                        or any(plans.BACK.fullmatch(x) for x in rest) and any(
+                            _AFFIRM.match(b.label) or re.search(r"\banyway\b", b.label, re.I) for b in _buttons(new))
+                        # "Done" beside a choice of times is only the first half of it
+                        or (plans.STARTS.match(label) or not home) and (
+                            any(plans.PICKS.search(t) for t in texts)
+                            or sum(bool(plans.CLOCK.fullmatch(b.label)) for b in _buttons(new)) > 1)
+                        or any(plans.MORE.match(b.label) for b in _buttons(fresh)) and not any(
+                            plans.TURNS.match(x) for x in rest))
             hit = sure or weak or answers
             link = e is not None and e.role == "link"
             said = not hard and any(_status(kind, t, alone=hit) for t in texts) and (hit or not link)
-            if said:
+            said = said and not (kind is PLAN and clash)
+            if kind is PLAN and hit and blank(before, whole=True):
+                self.opened.add("plan")  # an entry with nothing in it is not the one asked for
+            elif said:
                 self.count([kind.name])
             elif not hit:
                 continue
@@ -382,12 +426,17 @@ class Record:
                 self.maybe.add(kind.name)
             elif wrong or not _differs(before, after):
                 continue  # refused, for example because a field is empty
-            elif self._goes_on(kind, fresh, second=answers or dialog and kind.name in self.opened):
+            elif kind is PLAN and clash and not _asks(after):
+                self.maybe.add("plan")  # "that time is no longer available", with nothing to answer
+            elif kind is PLAN and more or self._goes_on(kind, fresh, answers or dialog and kind.name in self.opened):
                 self.opened.add(kind.name)
+                self.asking = self.asking or kind is PLAN and sure and bool(_fields(before))
             elif kind.name == "send" and nothing:
                 continue  # an empty form was not sent, whatever the page says about it
-            elif kind.name in ("send", "buy") and still_filled(before, after, label):
+            elif kind.name in ("send", "buy", "plan") and still_filled(before, after, label):
                 self.maybe.add(kind.name)
+            elif kind is PLAN and stays:
+                self.opened.add("plan")  # a title is missing, or "Add" only added a guest
             elif sure or answers or kind.name == "send" and _emptied(before, after):
                 self.count([kind.name])
             else:
@@ -404,9 +453,51 @@ class Record:
             return False  # the page behind the dialog has come back, and its buttons say nothing
         if any(_does(kind.sure, kind, b.label, b) for b in buttons):
             return True
-        return kind.name in ("send", "buy") and any(
+        if kind is PLAN and any(_does(p, _BY_NAME["buy"], b.label, b) for b in buttons
+                                for p in (_BY_NAME["buy"].sure, _BY_NAME["buy"].weak)):
+            return True  # a page for making appointments, which has another step
+        return kind.name in ("send", "buy", "plan") and any(
             o.editable and o.role not in ("searchbox", "dropdown", "popup")
             and not _re(r"search|find|password").search(o.label) for o in new)
+
+
+def _fields(obs: Observation) -> set[str]:
+    """What there is to fill in, other than a search. An overview may have a dropdown."""
+    return {o.label for o in obs.elements if o.editable and o.role not in ("searchbox", "dropdown", "popup")
+            and not re.search(r"search|find", o.label, re.I)}
+
+
+_TITLE = _re(r"\b(title|name|subject|summary)\b")
+
+
+def blank(obs: Observation, whole: bool = False) -> str | None:
+    """A field that has to be filled in before a calendar entry is saved: the title, or any if all are empty."""
+    names = _fields(obs)
+    fields = [o for o in obs.elements if o.editable and o.label in names]
+    empty = [o.label for o in fields if not o.value.strip()]
+    if fields and len(empty) == len(fields):
+        return next(filter(_TITLE.search, empty), empty[0])
+    return None if whole else next(filter(_TITLE.search, empty), None)
+
+
+def saves_blank(step: dict, e: Element | None, obs: Observation) -> str | None:
+    """The empty field, if a step would save the calendar entry without it."""
+    if step["do"] not in _PRESSES or e is None or e.editable or not plans.MAKES.fullmatch(
+            e.label) or plans.OPENS.fullmatch(e.label):
+        return None
+    return blank(obs)
+
+
+def _asks(obs: Observation) -> bool:
+    return bool(_fields(obs)) or any(plans.BACK.fullmatch(b.label) for b in _buttons(obs.elements))
+
+
+def _form_stays(before: Observation, after: Observation, pressed: str) -> bool:
+    """Whether the form is still open. A form that is always there, with one button, is emptied by adding something."""
+    if not (had := _fields(before)) or not had <= _fields(after):
+        return False
+    others = [b.label for b in _buttons(after.elements) if b.label != pressed and plans.MAKES.fullmatch(b.label)]
+    return bool(others) or not _emptied(before, after)
 
 
 def goes_on(obs: Observation) -> bool:
@@ -433,7 +524,7 @@ def _status(kind: Kind, text: str, alone: bool = True) -> bool:
     text = _NO_NEWS.sub(" ", text)
     if len(text) > 140 or not kind.news.search(text) or _NOT_YET.search(text) or _ERROR.search(text):
         return False
-    if kind.name != "buy" and _WHEN.search(text):
+    if kind.name == "plan" and plans.CLASH.search(text) or kind.name != "buy" and _WHEN.search(text):
         return False
     words = len(text.split())
     return bool(_IS.search(text)) or 1 < words <= 6 or alone and words == 1 or text.lower().startswith("thank")
@@ -549,7 +640,7 @@ def leads_on(before: Observation, after: Observation, kinds, pressed: str, reque
 
 def first(kinds, request: str) -> str | None:
     """The kind that the request speaks of first."""
-    at = {k.name: m.start() for k in KINDS if k.name in kinds and (m := k.bare.search(request))}
+    at = {k.name: m.start() for k in (*KINDS, PLAN) if k.name in kinds and (m := k.bare.search(request))}
     return min(at, key=at.get) if at else next(iter(sorted(kinds)), None)
 
 
@@ -566,13 +657,13 @@ def serves(kinds, step: dict, e: Element | None) -> bool:
     """Whether a proposed step looks like one that is still owed."""
     label = (e.label if e is not None else "") or step.get("text", "")
     return step["do"] in (*_PRESSES, "menu") and any(
-        _does(p, k, label, e) for k in KINDS if k.name in kinds for p in (k.sure, k.weak))
+        _does(p, k, label, e) for k in (*KINDS, PLAN) if k.name in kinds for p in (k.sure, k.weak))
 
 
 def comes_before(label: str, kinds, request: str) -> bool:
     """Whether the request names this control ahead of the last step of these kinds, as in "tick X, then save"."""
     at = request.lower().find(label.lower())
-    return at >= 0 and any(at < m.start() for k in KINDS if k.name in kinds for m in k.bare.finditer(request))
+    return at >= 0 and any(at < m.start() for k in (*KINDS, PLAN) if k.name in kinds for m in k.bare.finditer(request))
 
 
 def verb(name: str) -> str:
@@ -621,6 +712,8 @@ def none_left(texts: list[str], report: str) -> bool:
 
 def says_booked(request: str, report: str) -> bool:
     """Whether a report claims that a table was booked, after a request to get one."""
+    if "plan" in owed([request]):
+        return False  # that is checked by what was saved
     if not (m := _GETS_TABLE.search(request)) or _WRITING.search(request[:m.start()]) or _LOOKUP.search(request):
         return False
     return any((m := _BOOKED.search(s)) and not _NOT_BOOKED.search(s[:m.end()])
