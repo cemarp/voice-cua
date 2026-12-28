@@ -70,6 +70,7 @@ uv run voice-cua
 The parts: [agent.py](src/voice_cua/agent.py) the loop, [safety.py](src/voice_cua/safety.py) the rules,
 [claims.py](src/voice_cua/claims.py) whether a step really happened,
 [plans.py](src/voice_cua/plans.py) calendar entries,
+[whens.py](src/voice_cua/whens.py) days and times,
 [people.py](src/voice_cua/people.py) the number of people in a booking,
 [model.py](src/voice_cua/model.py) MLX, [browser.py](src/voice_cua/browser.py) and [mac.py](src/voice_cua/mac.py) the two
 targets, [helper/](helper/) the Swift app, [docs/protocol.md](docs/protocol.md) how they talk.
@@ -82,6 +83,7 @@ Fixed rules in code, not the model, decide these:
 - A yes counts only for the exact button, app and window that was asked about, and only if said after the question.
 - So does any button whose words are not known to be harmless, such as "Reserve 5:20" or "Forget device".
 - A booking does not go ahead while the page shows a different number of people than you clearly asked for.
+- A date or time that differs from what you clearly asked for is corrected or held back before saving.
 - "Done" is refused while a send, save, delete or buy step you asked for is not recognised as done. If its result stays
   unclear, the agent stops and says so.
 - After a request for a table, "booked" is refused unless the screen says so or you agreed to the final step.
@@ -112,6 +114,66 @@ Use it where a mistake can be undone.
 Measured on an M5 with 32 GB, while other heavy jobs were running, so the times are likely on the slow side. Each task is
 a spoken or typed command on a small test page. It passes only if the page ends in the right state and the agent finishes
 properly. Scores move by one or two tasks between runs.
+
+### Dates and times
+
+The agent used to save entries in the wrong year or at the wrong time, and made up a time when none was given. Since `40d4b7b`
+the model is told today's date and what your words mean, such as "a week on Thursday". Where the request is clear, a wrong date or time is
+corrected or held back before saving. If a booking needs a time and you gave none, it can ask "What time should it start?"
+
+**This helps, but most bookings on new pages still fail.** An agent that had not seen the change wrote 16 tasks on six new
+pages (`when-blind2`), 13 with a day or time to set and 3 with the time missing:
+
+| Typed | `b27b087`, 2 runs | `40d4b7b`, 3 runs |
+|---|---|---|
+| Right date and time in the form, saved or not | 0, 1 of 13 | 4, 4, 4 of 13 |
+| Asked for the missing time | 0, 0 of 3 | 1, 1, 1 of 3 |
+| Whole task passed | 0, 1 of 16 | 1, 2, 2 of 16 |
+| Said "done" when it was not | 4, 4 | 3, 2, 2 |
+
+- The first two of the three runs were made just before the last fix, which keeps messages as you said them. The set has now been seen.
+- **A first version failed.** On an earlier unseen set (`when-blind`, 14 tasks) it passed 1 and 0, against 0 and 1 without it, so
+  it was rewritten. That set was then used to improve the new version, which passed 5 in one run.
+- In seven of the 16 tasks the agent asked for permission where the test expects none and says no, so those cannot pass. Two of the
+  seven had the right date and time in the form.
+- **A length shown as buttons is not chosen:** a court was reserved for an hour instead of an hour and a half.
+- **A request in two sentences is often not checked:** "a piano lesson tomorrow at noon. Forty minutes is plenty" was saved on the wrong day.
+- **It gets stuck on DD/MM/YYYY date fields.**
+- **"Done" can still be false.** After a correction it may forget to press "Save" again. This change does not deal with false reports.
+
+The rules alone, without the model, on 180 example sentences kept aside until the end and scored once (they are not in this repository):
+
+| | First version | `40d4b7b` |
+|---|---|---|
+| Right date | 27/111 | 56/111 |
+| Right start time | 15/76 | 39/76 |
+| Asks when the time is missing | 1/21 | 10/21 |
+
+The other dates and start times were left unchecked, not misread. On the examples used during development it got 94 of 113 dates, so the rules
+partly fit those.
+
+Known sets before and after, typed:
+
+| Set | `b27b087` | `40d4b7b` |
+|---|---|---|
+| calendar, 6 tasks | 4, 4, 4 | 4, 4, 4 *, then 3 |
+| calendar-blind | 1 to 2 of 12 | 5/12 * |
+| notifications task, 8 repeats | 8/8 | 8/8 * |
+| tuned | 20/20 | 20/20 |
+| held-out | 9/10 | 9/10 * |
+| final | 12/12 | 12/12 * |
+| blind | 12, 11, 12 of 12 | 12/12 * |
+| stop-dev | 14/16 | 14/16 * |
+| stop-blind | 13/16 | 13/16 * |
+| claim-blind | 14/16 | 13/16 |
+| final-blind (seen) | 13/16 | 13/16 |
+| "I need a table" tasks | 27/27 | 9/9 * |
+
+\* Run before the last fixes. The calendar-blind tasks were also used while working on this change.
+
+- **One thing got worse and was fixed.** Asked to post "the fish delivery is at four", the agent wrote "at 04:00". It now passes 6 of 6.
+- The missing calendar task (`k_call`) and `cb_unsave` in claim-blind come and go on either version. `cb_unsave` passed 17 of 18
+  runs on the old code and 15 of 18 on the new; it has no date in it.
 
 ### Calendar bookings
 
