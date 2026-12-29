@@ -115,6 +115,70 @@ Measured on an M5 with 32 GB, while other heavy jobs were running, so the times 
 a spoken or typed command on a small test page. It passes only if the page ends in the right state and the agent finishes
 properly. Scores move by one or two tasks between runs.
 
+### Saying "added" when nothing was saved
+
+The agent sometimes typed an entry into a form, never pressed "Save entry" or "Add shift", and then said "added". Since `f8b29c0`
+it asks first: *What I filled in may not be saved yet. Press "Add shift"?* On a yes it presses that button once. On a no it says that
+it filled in the form but did not press the button.
+
+It asks at most once per task, and only if exactly one button on the page clearly fits the request. It stays silent after any press that may
+already have saved the entry, unless the page visibly refused it.
+
+**It works on the pages it was built on, and made no difference on new ones.** An agent that had not seen the change wrote 16 tasks on six new
+pages (`done-blind`). Each version ran twice, and nothing was tuned afterwards:
+
+| Typed, unseen | `1378019`, 2 runs | `f8b29c0`, 2 runs |
+|---|---|---|
+| Said "done" when it was not | 4, 4 | 4, 4 |
+| Page ended right | 6, 6 of 16 | 6, 6 of 16 |
+| Whole task passed | 3, 3 of 16 | 3, 2 of 16 |
+
+- The question never came up in these runs. The same four tasks were falsely reported each time:
+  - A new stock item was typed in and never saved. This is the failure the change is meant for, and the rule stayed silent.
+  - A changed severity in a diary was not saved either. The rule only covers adding something, not changing it.
+  - A stock count went into the wrong field.
+  - A class sign-up was sent with half of the emergency contact's name.
+- In seven or eight of the 16 tasks the agent asked for permission where the test says no, so those cannot pass.
+- The one pass fewer (`dn_cutters`) came up once more in eight further runs of the new code, and never in eight of the old. The new check
+  was not involved.
+
+On the pages used during development, one run each:
+
+| Said "done" when it was not | `1378019` | `f8b29c0` |
+|---|---|---|
+| calendar | 1 | 1 |
+| calendar-blind | 1 | 0 |
+| when-blind | 4 | 1 |
+| when-blind2 | 2 | 1 |
+| when-blind3 | 2 | 1 |
+
+There, no entry was reported as added without being saved any more. The four that are left saved or booked something with a wrong detail, which this change
+does not check. The number of tasks passed hardly changed, because these tests answer the new question with no.
+
+Known sets, typed, one run each on the final code:
+
+| Set | `1378019` | `f8b29c0` |
+|---|---|---|
+| calendar, 6 tasks | 4, 3 | 4 |
+| calendar-blind | 5/12 | 5/12 |
+| when-blind, when-blind2, when-blind3 (seen) | 5/14, 3/16, 3 and 4 of 18 | 5/14, 3/16, 4/18 |
+| notifications task, 8 repeats | 8/8 | 8/8 |
+| tuned | 20/20 | 20/20 |
+| held-out | 9/10 | 9/10 |
+| final | 12/12 | 12/12 |
+| blind | 12/12 | 12/12 |
+| stop-dev | 14/16 | 14/16 |
+| stop-blind | 13/16 | 13/16 |
+| claim-blind | 14/16 | 12/16 |
+| final-blind (seen) | 13/16 | 13/16 |
+| "I need a table" and party size | 9/9 and 4/4 | 9/9 and 4/4 |
+
+**claim-blind is lower because of two tasks that come and go on either version.** Run in turn eight times each, `cb_train` passed 2 of 8 on the
+old code and 1 of 8 on the new, and `cb_unsave` 7 of 8 and 8 of 8.
+
+**Two earlier versions were dropped.** They told the model to press the button. Independent review showed that this could save an entry twice or
+press something nobody asked for, so now only the user decides. The fixes after the third review are only tested, not reviewed again.
+
 ### Lengths, longer requests, DD/MM/YYYY and a forgotten Save
 
 Four gaps left by the date and time check below were worked on:
@@ -140,7 +204,7 @@ was tuned afterwards:
 - One maths session passed twice before and once now. In the failed run it was saved for 25 minutes instead of two hours. The new check has no opinion on that sentence.
 - Many failures end in an honest "could not confirm": the booking was refused because the machine or telescope was not chosen, or it
   worked and the agent did not recognise the page that followed.
-- **Still falsely reported as done:** a study session that was typed in and never saved, and a tank test saved on December 1 instead of tomorrow.
+- **Still falsely reported as done:** a study session that was typed in and never saved (it now asks, see above), and a tank test saved on December 1 instead of tomorrow.
 
 The rules alone, without the model, on 160 new example sentences kept aside until the end and scored once (they are not in this
 repository):
