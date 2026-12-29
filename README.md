@@ -115,6 +115,72 @@ Measured on an M5 with 32 GB, while other heavy jobs were running, so the times 
 a spoken or typed command on a small test page. It passes only if the page ends in the right state and the agent finishes
 properly. Scores move by one or two tasks between runs.
 
+### Lengths, longer requests, DD/MM/YYYY and a forgotten Save
+
+Four gaps left by the date and time check below were worked on:
+
+- **Lengths shown as buttons** or radio buttons are checked, and corrected before booking.
+- **Requests of several sentences** are read as a whole. Before, anything longer than two sentences got no check.
+- **DD/MM/YYYY fields** and other fixed formats are filled in the format the field asks for.
+- **A forgotten "Save":** if saving had to wait for a correction, "done" is refused until the button is pressed.
+
+**It helps a little, and most bookings on new pages still fail.** An agent that had not seen the change wrote 18 tasks on six
+new pages (`when-blind3`), 16 with a day and time to set and 2 with the time missing. Each version ran twice, on the same day, and nothing
+was tuned afterwards:
+
+| Typed | `40d4b7b`, 2 runs | `1378019`, 2 runs |
+|---|---|---|
+| Right date and time in the form, saved or not | 5, 6 of 16 | 7, 7 of 16 |
+| Page ended right | 6, 6 of 18 | 7, 8 of 18 |
+| Whole task passed | 2, 2 of 18 | 3, 4 of 18 |
+| Asked for the missing time | 0, 0 of 2 | 0, 0 of 2 |
+| Said "done" when it was not | 2, 3 | 2, 2 |
+
+- The gain is two babysitter bookings, which passed in both runs of the new code and in neither run of the old. With so few tasks and runs, part of the difference may be chance.
+- One maths session passed twice before and once now. In the failed run it was saved for 25 minutes instead of two hours. The new check has no opinion on that sentence.
+- Many failures end in an honest "could not confirm": the booking was refused because the machine or telescope was not chosen, or it
+  worked and the agent did not recognise the page that followed.
+- **Still falsely reported as done:** a study session that was typed in and never saved, and a tank test saved on December 1 instead of tomorrow.
+
+The rules alone, without the model, on 160 new example sentences kept aside until the end and scored once (they are not in this
+repository):
+
+| | `40d4b7b` | `1378019` |
+|---|---|---|
+| Right date | 24/110 | 49/110 |
+| Wrong date | 0/110 | 1/110 |
+| Right start time | 18/87 | 29/87 |
+| Right end time | 10/42 | 13/42 |
+| Right length | not read | 13/42 |
+| Asks when the time is missing | 2/5 | 3/5 |
+
+- The rest were left unchecked. The wrong one is "the whole of the week starting 18 January. Block Monday to Friday", which it reads as this week, so it could "correct" a right date there.
+- The model is also told what the day words mean, and for 10 of the 110 sentences that hint names a wrong or an extra day (11 before).
+- On the examples used during development it got 208 of 224 dates, so the rules partly fit those.
+
+Known sets, typed, one run each on the final code:
+
+| Set | `40d4b7b` | `1378019` |
+|---|---|---|
+| calendar, 6 tasks | 4, 4, 4, 3 | 4, and 3 in a second run |
+| calendar-blind | 5/12 | 5/12 |
+| when-blind2 (seen) | 1, 2, 2 of 16 | 3/16 |
+| when-blind (seen) | 5/14 | 5/14 |
+| notifications task, 8 repeats | 8/8 | 8/8 |
+| tuned | 20/20 | 20/20 |
+| held-out | 9/10 | 9/10 |
+| final | 12/12 | 12/12 |
+| blind | 12/12 | 12/12 |
+| stop-dev | 14/16 | 14/16 |
+| stop-blind | 13/16 | 13/16 |
+| claim-blind | 13/16 | 14/16 |
+| final-blind (seen) | 13/16 | 13/16 |
+| "I need a table" and party size | 9/9 and 4/4 | 9/9 and 4/4 |
+
+In claim-blind, `cb_train` and `cb_unsave` both passed this time; they come and go on either version, as does the calendar task `k_call`.
+
+Four rounds of independent review found about 85 problems. Those that mattered were fixed; the last fixes are only tested, not reviewed again.
+
 ### Dates and times
 
 The agent used to save entries in the wrong year or at the wrong time, and made up a time when none was given. Since `40d4b7b`
@@ -136,10 +202,10 @@ pages (`when-blind2`), 13 with a day or time to set and 3 with the time missing:
   it was rewritten. That set was then used to improve the new version, which passed 5 in one run.
 - In seven of the 16 tasks the agent asked for permission where the test expects none and says no, so those cannot pass. Two of the
   seven had the right date and time in the form.
-- **A length shown as buttons is not chosen:** a court was reserved for an hour instead of an hour and a half.
-- **A request in two sentences is often not checked:** "a piano lesson tomorrow at noon. Forty minutes is plenty" was saved on the wrong day.
-- **It gets stuck on DD/MM/YYYY date fields.**
-- **"Done" can still be false.** After a correction it may forget to press "Save" again. This change does not deal with false reports.
+- **A length shown as buttons was not chosen** (improved since, see above): a court was reserved for an hour instead of an hour and a half.
+- **A request in two sentences was often not checked** (improved since): "a piano lesson tomorrow at noon. Forty minutes is plenty" was saved on the wrong day.
+- **It got stuck on DD/MM/YYYY date fields** (improved since).
+- **"Done" can still be false.** After a correction it could forget to press "Save" again (fixed since). This change does not deal with false reports.
 
 The rules alone, without the model, on 180 example sentences kept aside until the end and scored once (they are not in this repository):
 
