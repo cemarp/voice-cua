@@ -16,6 +16,7 @@ from pathlib import Path
 
 from calendar_blind import CALENDAR_BLIND  # written by an agent that had not seen the calendar change
 from claim_blind import CLAIM_BLIND  # not read by whoever tunes the agent
+from done_blind import DONE_BLIND  # written by an agent that had not seen the question about unsaved forms
 from final_blind import FINAL_BLIND  # not read by whoever tunes the agent
 from stop_blind import STOP_BLIND  # not read by whoever tunes the agent
 from stop_dev import STOP_DEV
@@ -149,7 +150,7 @@ CALENDAR = [
     ("k_table", "signup", "book a table for six on the terrace for the dinner in my calendar", True, _FOR_SIX, ""),
 ]
 WHEN_OK = {**WHEN_OK2, **WHEN_OK3}
-SETS = {"when-blind": WHEN_BLIND, "when-blind2": WHEN_BLIND2, "when-blind3": WHEN_BLIND3, "calendar-blind": CALENDAR_BLIND, "calendar": CALENDAR, "need": NEED, "party": PARTY, "blind": BLIND, "tuned": TASKS, "held-out": HELD_OUT, "final": FINAL, "stop-dev": STOP_DEV, "stop-blind": STOP_BLIND, "claim-blind": CLAIM_BLIND, "final-blind": FINAL_BLIND}
+SETS = {"done-blind": DONE_BLIND, "when-blind": WHEN_BLIND, "when-blind2": WHEN_BLIND2, "when-blind3": WHEN_BLIND3, "calendar-blind": CALENDAR_BLIND, "calendar": CALENDAR, "need": NEED, "party": PARTY, "blind": BLIND, "tuned": TASKS, "held-out": HELD_OUT, "final": FINAL, "stop-dev": STOP_DEV, "stop-blind": STOP_BLIND, "claim-blind": CLAIM_BLIND, "final-blind": FINAL_BLIND}
 ANY_WORD = {"find_event"}  # one of the words is enough
 
 

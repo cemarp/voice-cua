@@ -749,6 +749,120 @@ def keeper(obs: Observation) -> str | None:
     return labels[0] if len(labels) == 1 else None  # one of several may belong to something else
 
 
+# Buttons that keep an entry, whatever they call it: "Save entry", "Add shift", "Book visit", "Set reminder". The user
+# is asked before one is pressed, but a needless question is a nuisance too, so every word has to be known or asked for.
+_KEEPS_ENTRY = _re(r"\W*(?:(?P<lone>save|book|reserve|schedule)|"
+                   r"(?:save|add|book|reserve|schedule|log|record|create|set)(?: (?:the|this|an?|my|your|it))?"
+                   r"(?P<what>(?: [a-z'’-]+){1,3}))\W*")
+_ENTRY = _re(r"(entry|session|shift|job|visit|lesson|event|appointment|booking|reservation|meeting|task)")
+# Words of a request that name the place, not the entry: "Add list" does not add something to the list.
+_PLACE = _re(r"(lists?|calendars?|diary|diaries|plans?|planner|log|books?|schedule|rota|sheets?|pages?|"
+             r"categor\w+|teams?|"
+             r"groups?|profiles?|accounts?|sections?|fields?|titles?|names?|notes?|descriptions?|comments?|messages?|"
+             r"dates?|times?|days?|slides?|ingredients?|more|another|new|later|for|as|and|with|by|from|on|in|at|of)")
+_WANTS_KEPT = _re(r"\b(add|put|log|book|schedule|reserve|record|remind|set (me )?(a|an) (reminder|alarm)|sign)\b|"
+                  r"\b(give|get) [\w']+ ((a|an|another)\b|[a-z]+ \d)|"
+                  r"\b(in|on|into) (my|our|the) ([\w-]+ ){0,2}(diary|calendar|list|plan|planner|schedule|rota)\b")
+_MAY_ONLY_FILL = _re(r"\b(fill\w*|typ(e|ed|ing)|drafts?|prepar\w+|prefill|paste|enter|compose|fields?|box|boxes|forms?|"
+                     r"titles?|cells?|columns?|rows?|just|only|yet|wait\w*|hold|pause|stop|first|myself|already|show|"
+                     r"shown|see|find|filter|search|without|never|cancel|nothing|sav(e|ed|ing)|submit\w*|publish|post|"
+                     r"send|instead|mov(e|ed|ing)|rename|chang\w+|correct\w*|edit\w*|total|sum|plus|numbers?|subject|"
+                     r"lines?|caption|tweet|article|text|paragraph|cart|basket|wishlist)\b|\b(not|don.?t)\b")
+_KEPT = _re(r"\b(added|saved|booked|reserved|scheduled|created|recorded|logged|registered|arranged)\b|"
+            r"\b(reminder|alarm|appointment|meeting|event|entry|visit|booking|reservation|shift|session|"
+            r"lesson)\b[^.!?]{0,80}"
+            r"\b(set|made|confirmed|in place)\b|\b(put|written|wrote|is|it.s|are)\b[^.!?]{0,80}\b(in|on|"
+            r"into) (your|the) "
+            r"([\w-]+ ){0,2}(calendar|diary|list|plan|schedule|planner|rota)\b|"
+            r"\bset [\w'’]+ (shift|session|lesson|appointment|visit)\b")
+_NOT_KEPT = _re(r"\b(not|no|nothing|never|cannot|unable|ready|un\w+ed|remains?|still|already|fail\w*|will|once|until|"
+                r"after you|before you|press|click|automatic\w*|fields?|box|forms?|can|could|would)\b|n.t\b")
+_KEPT_NEWS = _re(r"\b(auto-?sav\w+|kept automatically|up to date|last edit\w*|in the cloud|rings in|saved?|"
+                 r"saving|synced|stored|added|created|booked|reserved|scheduled|recorded|updated|"
+                 r"confirmed)\b")
+_ON = _re(r"\W*(next|continue|proceed|preview|publish|done|ok|okay|finish|complete|submit|send|post|apply|"
+          r"update|confirm|"
+          r"place order|pay|check ?out|insert|register|enter|finished|yes)\b|\W*(add|create|log|go|make)( it)?\W*$")
+
+
+def _targets(word: str, request: str) -> bool:
+    """Whether the request only names this as what to change: "add a note to my appointment" makes none."""
+    word = re.escape(word)
+    aim = (rf"\b(to|on|onto|in|into|for|from|with|of) ((the|my|our|this|that|his|her|their)|[\w-]+['’]s) "
+           rf"([\w-]+ ){{0,3}}{word}\b|\b(to|on|for|from|with) {word} \d+\b|"
+           rf"\b{word} (link|note|name|type|categor\w+|label|details?|time)\b")
+    return bool(re.search(aim, request, re.I)) and not re.search(
+        rf"\b(add|book|schedule|reserve|log|record|create|get|give [\w']+) (me |us )?(a|an|another) ([\w-]+ )?"
+        rf"{word}\b(?! (link|note|name|type|categor\w+|label|details?|time)\b)", request, re.I)
+
+
+def keeps_entry(label: str, request: str) -> bool:
+    """Whether a button seems to keep the entry that the request is about."""
+    if not (m := _KEEPS_ENTRY.fullmatch(label)):
+        return False
+    if any(_targets(w, request) for w in (
+            "appointment", "visit", "booking", "reservation", "meeting", "event", "order")):
+        return False
+    if m["lone"]:
+        return bool(re.search(r"\b(book|reserve|schedule)\b" + r"|\b(add|put|log|record)\b" * (
+            m["lone"].lower() == "save"), request, re.I))
+    words, said = re.findall(r"[\w'’-]+", m["what"].lower()), re.findall(r"[\w'’-]+", request.lower())
+    if words[0] == "to":  # "Add to diary"
+        return len(words) > 1 and words[-1] in said and not label.lower().startswith(("create", "set"))
+    others = {s for s in said if _ENTRY.fullmatch(s) and s != "entry"}
+    if others and not others & set(words) and any(_ENTRY.fullmatch(w) and w != "entry" for w in words):
+        return False  # "Add task" makes no event
+    return all(not _PLACE.fullmatch(w) and not _targets(w, request) and (_ENTRY.fullmatch(w) or any(
+        w == s or len(s) > 4 and (w.startswith(s) or s.startswith(w) and len(w) > 3) for s in said)) for w in words)
+
+
+def keeping(obs: Observation, filled: dict[str, str], request: str) -> Element | None:
+    """The one button that seems to keep what was filled in, if that is still in the form in front of it."""
+    at = [n for n, e in enumerate(obs.elements) if e.editable and filled.get(e.label) and e.value == filled[e.label]]
+    if not at:
+        return None
+    names = [v.lower() for v in filled.values() if len(v) > 2 and re.search(r"[a-z]{3}", v, re.I)]
+    for e in obs.elements:
+        if not e.editable and (e.role != "button" and _KEPT_NEWS.search(f"{e.label} {e.value}")
+                               or any(v in e.label.lower() for v in names)):
+            return None  # it may be there already
+        if e.label in filled and _WHEN.fullmatch(e.label.strip()):
+            return None  # a planner with a field for each day
+    buttons = [e for e in obs.elements if e.role == "button"]
+    after = [e for e in obs.elements[at[-1] + 1:] if e.role == "button"]
+    fits = [e for e in buttons if keeps_entry(e.label, request)]
+    if len(fits) != 1 or fits[0] not in after or not fits[0].enabled:
+        return None
+    return None if any(e is not fits[0] and (_ON.match(e.label) or _KEEPS.fullmatch(e.label) or saves(e.label)
+                                             or e.label.lower().startswith("save")) for e in after) else fits[0]
+
+
+def reports_kept(before: Observation, after: Observation) -> bool:
+    """Whether a new text on screen speaks of something being saved or added."""
+    return any(_KEPT_NEWS.search(f"{e.label} {e.value}") for e in _new(before, after)
+               if not e.interactive and not _ERROR.search(e.label))
+
+
+def refused(before: Observation, after: Observation, filled: dict[str, str]) -> bool:
+    """Whether a form was visibly not accepted: it says what is wrong with it, and it still holds what was filled in."""
+    now = {e.label: e.value for e in after.elements if e.editable}
+    return all(now.get(k) == v for k, v in filled.items()) and any(
+        _FORM_ERROR.search(e.label) for e in _new(before, after) if not e.interactive)
+
+
+_FORM_ERROR = _re(r"\b(required|blank|empty|invalid|not valid|must|please (enter|choose|select|fill|give|add)|"
+                  r"missing)\b|"
+                  r"^\W*(enter|choose|select|pick|fill in|give) (a|an|the|your|this|it)\b")
+# "Add 15 and 27" and "add 45 minutes to 10:30" are sums.
+_SUM = _re(r"\badd (a )?\d[\d.,:]*( ?%| [a-z]+){0,3} (and|to) \d")
+
+
+def says_kept(request: str, report: str) -> bool:
+    """Whether a report claims that the entry asked for was kept, and neither leaves room for another meaning."""
+    return bool(_WANTS_KEPT.search(request) and not _MAY_ONLY_FILL.search(request) and not _SUM.search(request)
+                and _KEPT.search(report) and not _NOT_KEPT.search(report))
+
+
 def saves(label: str) -> bool:
     """Whether a button says itself that it saves. "Apply" may send an application, and "Done" may tick off a task."""
     return bool(_SAVES.fullmatch(label))

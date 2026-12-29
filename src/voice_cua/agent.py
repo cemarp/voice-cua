@@ -64,6 +64,10 @@ class Task:
     guessed: set[str] = field(default_factory=set)  # kinds in `unclear` for which the button had no known word
     question: set[str] = field(default_factory=set)  # buttons of a question that the last press brought up
     unsaved: list[str] = field(default_factory=list)  # fields changed on this page and not kept yet, as far as is known
+    filled: dict[str, str] = field(default_factory=dict)  # what was filled in, and nothing was pressed since
+    sent: bool = False  # something was pressed that may have kept what was filled in, or the user was asked about it
+    turned_down: set[str] = field(default_factory=set)  # buttons for which the screen said that something is missing
+    approved: str = ""  # the button that the user just agreed to
     miscounts: int = 0  # steps held back because the number of people was not the one asked for
     blanks: int = 0  # times that saving an empty calendar entry was held back
     now: datetime = field(default_factory=datetime.now)  # what "tomorrow" is counted from
@@ -189,6 +193,7 @@ class Agent:
                     self.task.entry_over = self.task.entry_over or not claims.plans.is_thanks(text)
                 self.task.added.append(text)
                 self.task.held = ""  # the user may have done it, or want something else now
+                self.task.filled.clear()
                 if did:
                     self.task.record.count(did)
                 else:
@@ -203,6 +208,7 @@ class Agent:
                 self.task.entry_over = self.task.entry_over or bool(self.task.record.taken.get("plan"))
                 self.task.added.append(text)
                 self.task.held = ""  # the user may have done it, or want something else now
+                self.task.filled.clear()
                 self.task.since = 0
             if self._pause_why == "takeover":  # the user may have done it
                 self.task.record.maybe |= self.task.missing
@@ -437,6 +443,8 @@ class Agent:
                 task.left_out.clear()  # it may take another step after all
                 task.drops = 0
                 return
+            if button := self._still_in_form(task, obs, out["done"]):
+                return self._offer(task, obs, button)
             with self._cv:
                 self._check()  # a new instruction may have arrived while the model was finishing
                 self._finish_locked("done", out["done"] + self._footnote(task, obs, closing))
@@ -535,6 +543,52 @@ class Agent:
                 o.label == task.held and o.interactive for o in obs.elements):
             return None
         return f'"{task.held}" had to wait and was not pressed since, so nothing is saved yet. Press it now'
+
+    def _still_in_form(self, task: Task, obs: Observation, report: str) -> Element | None:
+        """The button that was not pressed, if the report says that something was added and it is only typed in."""
+        kept = any(task.record.taken.values()) and not task.turned_down
+        if task.sent or task.took_over or kept or safety.only_asks(task.words):
+            return None
+        if claims.says_no(task.words, report) or not claims.says_kept(task.words, report):
+            return None
+        if claims.hands_off(task.words) or any(claims.barred(t) for t in [task.request, *task.added]):
+            return None
+        return self._unpressed(task, obs)
+
+    def _unpressed(self, task: Task, obs: Observation) -> Element | None:
+        """The button that would keep what was filled in. One that was used before may only have opened the form."""
+        e = claims.keeping(obs, task.filled, task.words)
+        return None if e is None or e.label in _pressed(task) - task.turned_down else e
+
+    def _offer(self, task: Task, obs: Observation, e: Element) -> None:
+        """Ask whether to press the button that would keep what was filled in. Only the user can tell whether it is the
+        right one, so the model is not told to press it."""
+        obs = self._settle()  # the page may have saved it while the model was thinking
+        if (e := self._unpressed(task, obs)) is None:
+            task.sent = True
+            return
+        not_kept = f'I filled in the form but did not press "{e.label}", so it may not be saved.'
+        if whens.wrong(_when(task), obs):  # the model was told, and it is still another day or time
+            with self._cv:
+                self._check()
+                self._finish_locked("failed", not_kept)
+            return
+        if not self._confirm(task, f'what I filled in may not be saved yet. Press "{e.label}"', e.frame):
+            with self._cv:
+                if self.task is task:
+                    self._finish_locked("declined", not_kept)
+            raise Stopped("declined")
+        fresh, step, what = self._return_to(obs), {"do": "click"}, describe({"do": "click"}, e, "")
+        now = self._unpressed(task, fresh)
+        task.sent = True  # once is enough
+        if now is None or now.label != e.label or not _still(obs, fresh, e, None)[1]:
+            task.history.append(f"{what} -> skipped, the screen changed while waiting for the answer")
+        elif not (self._miscounts(task, fresh, step, now, what) or self._mistimed(task, fresh, step, now, what)):
+            task.approved = now.label
+            try:
+                self._act(task, fresh, step, now)
+            finally:
+                task.approved = ""
 
     def _made_up(self, task: Task, obs: Observation, report: str) -> bool:
         """Whether the report claims a booking that was never made. The request may ask for one in words that `owed`
@@ -829,7 +883,7 @@ class Agent:
                 self._check()
                 self._finish_locked("failed", self._unsure_of(task))
             raise Stopped("unclear")
-        if risk:
+        if risk and not (e is not None and e.label == task.approved):
             again = safety.repeats(risk, task.agreed, task.request)
             if e is not None and e.label in task.question:  # "Retract for everyone", after "Retract" asked back
                 again = False
@@ -864,6 +918,7 @@ class Agent:
         except ActionError as err:
             task.history.append(f"{what} -> failed: {err}")
             task.last_useless, task.last_kind = True, "failed"
+            task.sent = task.sent or bool(task.filled) and step["do"] not in ("fill", "type", "scroll")
             task.dead_kinds[step["do"]] = task.dead_kinds.get(step["do"], 0) + 1
             return self._count(task, step, what, self._settle())
         if task.first_action_s is None:
@@ -915,6 +970,7 @@ class Agent:
                 if (step["do"] == "wait" or k in task.guessed) and not risk and claims.leads_on(
                         obs, after, {k}, task.unclear[k] if k == "send" else "", task.words):
                     del task.unclear[k]
+        self._keep_track(task, step, e, obs, after)
         if risk and not same and claims.bounced(obs, after):
             task.refused.append(risk)
             effect += ". It was not accepted, so read what the screen says"
@@ -957,6 +1013,32 @@ class Agent:
             return after  # setting a counter from 2 to 8 takes six presses of one button
         return self._count(task, step, what, after)
 
+    def _keep_track(self, task: Task, step: dict, e: Element | None, before: Observation, after: Observation) -> None:
+        """Remember what was filled in, until something is pressed that might have kept it."""
+        news = claims.reports_kept(before, after)
+        task.sent = task.sent or news
+        if step["do"] in ("scroll", "wait") or step["do"] == "key" and step.get("text", "").lower() in (
+                "tab", "shift+tab"):
+            return
+        if step["do"] in ("fill", "type") and not news and "\n" not in step.get("text", ""):
+            at = before.focused if step["do"] == "type" else e
+            if at is not None and at.editable and not re.search(
+                    r"search|find|filter|sort", f"{at.role} {at.label}", re.I):
+                now = next((o.value for o in after.elements if o.editable and o.label == at.label), "")
+                task.filled.pop(at.label, None)
+                if now.strip() and now != at.value:
+                    task.filled[at.label] = now
+            return
+        if not news and step["do"] == "click" and e is not None and (
+                e.role in _SWITCHES or _PICKS.fullmatch(e.label)):
+            return  # a choice in the form, such as a day
+        if e is not None and not news and (claims.refused(before, after, task.filled) or e.label in task.turned_down
+                                           and after.signature() == before.signature()):
+            task.turned_down.add(e.label)
+            return
+        task.sent = task.sent or bool(task.filled) or step["do"] in ("fill", "type")
+        task.filled.clear()
+
     def _cut_short(self, task: Task, what: str, risk: str | None, step: dict, e: Element | None) -> None:
         """The user interrupted during or just after a step. It may have happened, so it must not be forgotten."""
         task.history.append(f"{what} -> interrupted, but it may have happened. Check the screen before repeating it")
@@ -966,6 +1048,7 @@ class Agent:
         task.record.maybe |= {k for k in task.missing if claims.serves({k}, step, e)}
         if whens.moves_on(step, e, None) and "plan" in task.owed:
             task.unsaved.clear()  # it may be saved, so do not insist on saving
+        task.sent = task.sent or bool(task.filled)
         if risk:
             task.agreed.append(risk)
 
@@ -1108,6 +1191,13 @@ def _seating(task: Task) -> tuple[list[str], set[str]]:
 
 _SAVES = re.compile(r"\W*(save|book|reserve|confirm|schedule|submit|complete|finish|done|create|send|update|request)\b|"
                     r"\W*(add|ok|okay|set)\W*$|\W*add (it |this )?to\b", re.I)
+
+
+# A day, a time or a length to choose with a button.
+_PICKS = re.compile(r"\W*((mon|tues?|wed(nes)?|thu(rs)?|fri|sat(ur)?|sun)(day)?\b|\d{1,2}\b|"
+                    r"(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|"
+                    r"oct(ober)?|nov(ember)?|dec(ember)?)\b|[ap]m\b|½|h(ours?|rs?)?\b|min(ute)?s?\b|"
+                    r"[\s,.:–-])+", re.I)
 
 
 def _pressed(task: Task) -> set[str]:

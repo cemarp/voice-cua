@@ -1978,3 +1978,215 @@ def test_a_held_save_is_not_forgotten_after_another_button(make, monkeypatch):
     resetting(t, "What", "Swim lesson")
     task = a.submit("put swim in tomorrow at 4:15 pm")
     assert task.finished.wait(5) and t.saved == [("2026-12-28", "16:15")] and task.outcome == "done", task.history
+
+
+def listing(button="Save entry", opener=None, says=None, clears=True, refuses=0):
+    """A form with a title and a time, and a button to keep it that the program does not know beforehand."""
+    t = FakeTarget()
+    t.form, t.saved, t.error, t.refuses = {"Title": "", "From": "09:00"}, [], "", refuses
+
+    def observe():
+        rows = [("button", opener, "")] * bool(opener) + [("textfield", k, v) for k, v in t.form.items()]
+        rows += [("button", button, "")] + [("text", x, "") for x in [t.error, says if t.saved else ""] if x]
+        return Observation(t.tick, "App", "List", (0, 0, 800, 600), [
+            Element(i + 1, r, n, v, (0, i * 30, 80, 20), pressable=r == "button", editable=r == "textfield")
+            for i, (r, n, v) in enumerate(rows)])
+
+    def press(obs, e):
+        t._go(e.label)
+        if e.label == button and t.refuses:
+            t.refuses, t.error = t.refuses - 1, getattr(t, "why", "Please enter a time")
+        elif e.label == button:
+            t.saved.append(dict(t.form))
+            t.error = ""
+            if clears:
+                t.form.update({"Title": "", "From": "09:00"})
+
+    def set_text(obs, e, text):
+        t._go(f"{e.label}={text}")
+        t.form[e.label] = text
+
+    t.observe, t.press, t.set_text = observe, press, set_text
+    return t
+
+
+def put(id_, text):
+    return {"steps": [{"do": "fill", "id": id_, "text": text}]}
+
+
+ADDED = {"done": "The swim was added to your list."}
+
+
+SWIM = "add swim to the list"
+SPELLED = [(SWIM, "Save entry"), (SWIM, "Add session"), (SWIM, "Add to list"), ("add a cleaner for the flat", "Add cleaner"),
+           ("get me an engineer for the boiler", "Book engineer"), ("remind me to swim", "Set reminder")]
+
+
+def asked(a, request, answer="yes"):
+    """Like run_with_yes, with the questions that were asked."""
+    lines = []
+    a.log = lines.append
+    task = a.submit(request)
+    end = time.monotonic() + 8
+    while not task.finished.wait(0.01):
+        assert time.monotonic() < end, "did not finish"
+        if a.state == "confirming" and a._answer is None:
+            a.submit(answer)
+    return task, [x for x in lines if x.startswith("confirm")]
+
+
+@pytest.mark.parametrize("request_,button", SPELLED)
+def test_the_user_is_asked_about_what_was_only_filled_in(make, request_, button):
+    t = listing(button)
+    task, questions = asked(make(t, put(1, "Swim"), ADDED, ADDED), request_)
+    assert t.saved == [{"Title": "Swim", "From": "09:00"}] and task.outcome == "done", (task.result, task.history)
+    assert len(questions) == 1 and f'Press "{button}"?' in questions[0], questions
+
+
+def test_nothing_is_saved_after_a_no(make):
+    t = listing()
+    task, questions = asked(make(t, put(1, "Swim"), ADDED, ADDED), SWIM, "no")
+    assert not t.saved and task.outcome == "declined" and 'did not press "Save entry"' in task.result and len(questions) == 1
+
+
+@pytest.mark.parametrize("says", ["Please enter a valid time", "Give the entry a time.", "Time is required"])
+def test_a_refused_form_that_is_filled_in_again_is_not_added(make, says):
+    t = listing(refuses=1)
+    t.why = says
+    task, questions = asked(make(t, put(1, "Swim"), click(3), put(2, "10:00"), ADDED, ADDED), SWIM)
+    assert t.saved == [{"Title": "Swim", "From": "10:00"}] and len(questions) == 1, (task.result, task.history)
+
+
+@pytest.mark.parametrize("button", ["Save entry", "Save and add another", "Add new entry", "OK", "Sign up", "Go"])
+@pytest.mark.parametrize("clears", [True, False])
+@pytest.mark.parametrize("more", [[], [put(1, "Swim")], [put(2, "11:00")]])
+def test_a_form_that_was_sent_is_not_sent_again(make, button, clears, more):
+    t = listing(button, clears=clears, says="1 on the list")
+    task, _ = asked(make(t, put(1, "Swim"), click(3), *more, ADDED, ADDED), SWIM)
+    assert len(t.saved) == 1, (task.result, task.history)
+
+
+@pytest.mark.parametrize("request_,button,report", [
+    # it may be all that was wanted
+    ("fill in the form with swim", "Save entry", "Swim was added to the list."),
+    ("add swim to the list, I'll finish it myself", "Save entry", "Swim was added."),
+    ("add swim to the title field", "Save entry", "Swim was added."),
+    ("just put swim in, I want to check it first", "Save entry", "Swim was added."),
+    ("draft an email to tom about swim", "Send", "The email to tom was written."),
+    # a question, a change, or a detail of something else
+    ("show me what was booked by swim", "Book visit", "A visit was booked by Swim."),
+    ("get me the visits for swim", "Book visit", "Swim has a visit booked at 10:00."),
+    ("add a late check-in note to my hotel booking", "Reserve", "I added the note to your booking."),
+    ("add a note for the doctor to my appointment", "Book appointment", "I added the note."),
+    ("add Tom to the event", "Create event", "I added Tom to the event."),
+    ("put my alarm at 7:30 instead of 7", "Add alarm", "Your alarm is set for 7:30."),
+    ("add a note to Sam's shift saying bring keys", "Add shift", "I added the note."),
+    ("add Tom to the weekly team meeting", "Create meeting", "Tom was added."),
+    ("add the label urgent to task 4", "Add task", "The label was added."),
+    ("add a meeting link", "Create meeting", "The link was added."),
+    ("add 15 and 27", "Save", "15 and 27 added is 42."),
+    ("add an event called Yoga", "Add task", "I added the event Yoga."),
+    # the report leaves it open
+    (SWIM, "Save entry", "The form is filled in, but the entry was not saved."),
+    (SWIM, "Save entry", "Swim will be added once you press Save entry."),
+    (SWIM, "Save entry", "Swim was added to the title field."),
+    (SWIM, "Save entry", "The list already had swim, which was added yesterday."),
+    # another button, which may do anything
+    *[(SWIM, b, "Swim was added to the list.") for b in (
+        "Place order", "Send", "Submit", "Post comment", "Log out", "Add list", "Create category", "Add reminder",
+        "Add photo", "Apply coupon", "Publish", "Add guest", "Create team", "Set time", "Add contact")]])
+def test_no_question_in_doubt(make, request_, button, report):
+    t = listing(button)
+    task, questions = asked(make(t, put(1, "Swim"), {"done": report}), request_)
+    assert not t.saved and not questions and task.outcome == "done", (task.result, task.history)
+
+
+@pytest.mark.parametrize("extra", [
+    ("text", "All changes saved"), ("text", "Synced"), ("text", "Swim"), ("text", "Task created"), ("text", "Autosaved"),
+    ("button", "Swim, 10:00 to 11:00"), ("button", "Add"), ("button", "Create"), ("button", "Save changes"),
+    ("button", "Next"), ("button", "OK"), ("button", "Publish")])
+def test_no_question_when_it_may_be_there_or_another_button_keeps_it(make, extra):
+    t = listing()
+    real = t.observe
+
+    def observe():
+        o = real()
+        o.elements.append(Element(9, extra[0], extra[1], "", (0, 300, 80, 20), pressable=extra[0] == "button"))
+        return o
+
+    t.observe = observe
+    _, questions = asked(make(t, put(1, "Swim"), ADDED, ADDED, ADDED), SWIM)
+    assert not questions and not t.saved
+
+
+@pytest.mark.parametrize("key", ["return", "cmd+s"])
+def test_no_question_after_a_key_that_may_have_saved(make, key):
+    t = listing()
+    _, questions = asked(make(t, put(1, "Swim"), {"steps": [{"do": "key", "text": key}]}, *[ADDED] * 5), SWIM)
+    assert not questions and not t.saved
+
+
+def test_a_failed_press_may_have_worked(make):
+    t = listing()
+    real = t.press
+
+    def press(obs, e):
+        real(obs, e)
+        raise ActionError("the page did not answer")
+
+    t.press = press
+    task, _ = asked(make(t, put(1, "Swim"), click(3), *[ADDED] * 5), SWIM)
+    assert len(t.saved) == 1, task.history
+
+
+def test_the_day_is_corrected_before_the_button_is_pressed(make):
+    t = listing("Log swim")
+    t.form = {"Title": "", "Date (like 2026-05-31)": ""}
+    a = make(t, put(1, "Swim"), put(2, "2026-12-28"), *[ADDED] * 4)
+    _, _ = asked(a, "log a swim for January 8th 2027 at 9 am")
+    assert all(s["Date (like 2026-05-31)"] == "2027-01-08" for s in t.saved), (t.saved, t.did)
+
+
+def test_a_warning_beside_a_saved_entry_is_no_refusal(make):
+    t = listing(clears=False)
+    real = t.press
+
+    def press(obs, e):
+        real(obs, e)
+        t.error = "Could not load the weather"
+
+    t.press = press
+    _, questions = asked(make(t, put(1, "Swim"), click(3), ADDED, ADDED, ADDED), SWIM)
+    assert len(t.saved) == 1 and not questions
+
+
+def test_a_button_that_opened_the_form_is_not_offered(make):
+    t = listing("Add session")
+    t.press = lambda obs, e: (t._go(e.label), t.form.setdefault("Title 2", ""))
+    task, questions = asked(make(t, click(3), put(3, "Swim"), ADDED), SWIM)
+    assert t.did.count("Add session") == 1 and not any("may not be saved" in q for q in questions) and task.outcome == "done", (t.did, task.history)
+
+
+def test_a_page_that_saves_while_the_model_thinks_is_not_asked_about(make):
+    t = listing()
+
+    def late(cancel):
+        t.saved.append(dict(t.form))
+        t.form["Title"] = ""
+        return ADDED
+
+    _, questions = asked(make(t, put(1, "Swim"), late, ADDED), SWIM)
+    assert not questions and len(t.saved) == 1
+
+
+def test_a_form_that_was_kept_before_the_yes_is_not_sent_again(make):
+    t = listing()
+    a = make(t, put(1, "Swim"), ADDED, ADDED)
+    task = a.submit(SWIM)
+    until(lambda: a.state == "confirming")
+    t.saved.append(dict(t.form))
+    t.form["Title"] = ""
+    a.submit("yes")
+    task.finished.wait(5)
+    assert len(t.saved) == 1, (task.result, task.history)
+
