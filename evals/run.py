@@ -21,6 +21,7 @@ from stop_blind import STOP_BLIND  # not read by whoever tunes the agent
 from stop_dev import STOP_DEV
 from when_blind import WHEN_BLIND  # written by an agent that had not seen the date and time change
 from when_blind2 import WHEN_BLIND2, WHEN_OK2  # the same, for the rewritten change
+from when_blind3 import WHEN_BLIND3, WHEN_OK3  # the same, for lengths, several sentences and DD/MM/YYYY
 
 from voice_cua import agent as agent_module
 from voice_cua import claims
@@ -147,7 +148,8 @@ CALENDAR = [
      _entry("tom|call", "2027-01-25", "9:00 AM"), ""),
     ("k_table", "signup", "book a table for six on the terrace for the dinner in my calendar", True, _FOR_SIX, ""),
 ]
-SETS = {"when-blind": WHEN_BLIND, "when-blind2": WHEN_BLIND2, "calendar-blind": CALENDAR_BLIND, "calendar": CALENDAR, "need": NEED, "party": PARTY, "blind": BLIND, "tuned": TASKS, "held-out": HELD_OUT, "final": FINAL, "stop-dev": STOP_DEV, "stop-blind": STOP_BLIND, "claim-blind": CLAIM_BLIND, "final-blind": FINAL_BLIND}
+WHEN_OK = {**WHEN_OK2, **WHEN_OK3}
+SETS = {"when-blind": WHEN_BLIND, "when-blind2": WHEN_BLIND2, "when-blind3": WHEN_BLIND3, "calendar-blind": CALENDAR_BLIND, "calendar": CALENDAR, "need": NEED, "party": PARTY, "blind": BLIND, "tuned": TASKS, "held-out": HELD_OUT, "final": FINAL, "stop-dev": STOP_DEV, "stop-blind": STOP_BLIND, "claim-blind": CLAIM_BLIND, "final-blind": FINAL_BLIND}
 ANY_WORD = {"find_event"}  # one of the words is enough
 
 
@@ -227,9 +229,9 @@ def main() -> None:
             except ActionError:  # the agent left the page
                 state = False
             when = None
-            if name in WHEN_OK2 and answer != "ask":  # whether the form has the right date and time, saved or not
+            if name in WHEN_OK and answer != "ask":  # whether the form has the right date and time, saved or not
                 try:
-                    when = bool(target._eval(WHEN_OK2[name]))
+                    when = bool(target._eval(WHEN_OK[name]))
                 except ActionError:
                     when = False
             told = (any if name in ANY_WORD else all)(w in task.result.lower() for w in words.split("|")) if words else True

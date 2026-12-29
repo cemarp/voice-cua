@@ -1,0 +1,25 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Reef tank care</title><style>
+body{margin:0;font:16px "Avenir Next",Avenir,sans-serif;background:linear-gradient(#bfe9f2,#e9fbff);color:#073b4c;padding:30px}h1{margin-top:0}table{width:100%;border-collapse:collapse;background:#fff}td,th{padding:11px;text-align:left;border-bottom:1px solid #cde}tfoot td{background:#ffe9c9}select,input{font:inherit;padding:6px}#tm{width:110px}#save{background:#ef476f;color:#fff;border:0;padding:10px 16px;font:inherit;cursor:pointer}#err{color:#b0123c;font-weight:bold}#ok{color:#056548;font-weight:bold}
+</style></head><body>
+<h1>Reef tank care</h1><p id="today"></p><table><thead><tr><th>Job</th><th>Date</th><th>Time</th><th></th></tr></thead><tbody id="list"></tbody><tfoot><tr><td><select id="job" aria-label="Job"><option value="">New job</option><option>Water change</option><option>Filter change</option><option>Salinity test</option><option>Coral feeding</option></select></td><td><select id="dd" aria-label="Day"><option value="">Day</option></select> <select id="mm" aria-label="Month"><option value="">Month</option></select> <select id="yy" aria-label="Year"></select></td><td><input id="tm" aria-label="Time, 24-hour" placeholder="e.g. 14:05" autocomplete="off"></td><td><button id="save">Save entry</button></td></tr></tfoot></table><p id="err" role="alert"></p><p id="ok" role="status"></p>
+<script>
+var $=function(i){return document.getElementById(i)},pad=function(n){return (n<10?'0':'')+ +n};
+function key(y,m,d){var x=new Date(y,m-1,d);return x.getFullYear()==y&&x.getMonth()==m-1&&x.getDate()==d?y+'-'+pad(m)+'-'+pad(d):null}
+function inDays(n){var x=new Date();x=new Date(x.getFullYear(),x.getMonth(),x.getDate()+n);return key(x.getFullYear(),x.getMonth()+1,x.getDate())}
+function words(k,loc){var p=k.split('-');return new Date(p[0],p[1]-1,p[2]).toLocaleDateString(loc||'en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}
+function clock(t){var h=+t.slice(0,2);return (h%12||12)+t.slice(2)+(h<12?' AM':' PM')}
+function mins(t){return t.slice(0,2)*60+ +t.slice(3)}
+function hm(m){return pad(Math.floor(m/60))+':'+pad(m%60)}
+function state(d,s,e){window.whenState={date:d||null,start:s||null,end:e||null}}
+var last=null;
+
+var care=[{job:'Coral feeding',date:inDays(1),time:'19:30'},{job:'Salinity test',date:inDays(8),time:'08:05'}],seedCare=JSON.stringify(care),y0=new Date().getFullYear();
+for(var i=1;i<32;i++)$('dd').add(new Option(i,i));for(i=0;i<12;i++)$('mm').add(new Option(new Date(2024,i,1).toLocaleDateString('en-GB',{month:'long'}),i+1));for(i=0;i<3;i++)$('yy').add(new Option(y0+i,y0+i));
+function day(){return $('dd').value&&$('mm').value?key(+$('yy').value,+$('mm').value,+$('dd').value):null}
+function time(){var m=$('tm').value.trim().match(/^(\d\d?):(\d\d)$/);return m&&+m[1]<24&&+m[2]<60?pad(m[1])+':'+m[2]:null}
+function sync(){state(day(),time())}['dd','mm','yy'].forEach(function(k){$(k).onchange=sync});$('tm').oninput=sync;
+function draw(){$('list').innerHTML='';care.forEach(function(k){var r=$('list').insertRow(),b=document.createElement('button');[k.job,words(k.date),k.time].forEach(function(v){r.insertCell().textContent=v});b.textContent='Delete';b.setAttribute('aria-label','Delete '+k.job);b.onclick=function(){care.splice(care.indexOf(k),1);$('ok').textContent='Deleted.';draw()};r.insertCell().append(b)})}
+$('save').onclick=function(){var j=$('job').value,d=day(),t=time(),x=!j?'Choose the job.':!d?'Choose a real day, month and year.':!t?'Fill in the time on the 24-hour clock, like 14:05.':'';$('err').textContent=x;$('ok').textContent='';if(x)return;
+care.push({job:j,date:d,time:t});$('job').value=$('dd').value=$('mm').value=$('tm').value='';$('yy').value=y0;state(d,t);draw();$('ok').textContent='Saved: '+j+', '+words(d)+' at '+t+'.'};
+$('today').textContent='Today is '+words(inDays(0))+'.';sync();draw();
+</script></body></html>

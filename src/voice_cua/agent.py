@@ -68,6 +68,7 @@ class Task:
     blanks: int = 0  # times that saving an empty calendar entry was held back
     now: datetime = field(default_factory=datetime.now)  # what "tomorrow" is counted from
     mistimed: int = 0  # steps held back because of another day or time than the one asked for
+    held: str = ""  # the button that saves, held back because of a wrong day or time and not pressed since
     own_time: bool = False  # the day and time on screen are the user's own affair now
     asked_time: bool = False  # the user was asked for the time that was missing
     time_reply: int = 0  # which of the things said, counted with the request, answers that
@@ -187,6 +188,7 @@ class Agent:
                         self.task.took_over or self._pause_why == "takeover"):  # anything more is not it
                     self.task.entry_over = self.task.entry_over or not claims.plans.is_thanks(text)
                 self.task.added.append(text)
+                self.task.held = ""  # the user may have done it, or want something else now
                 if did:
                     self.task.record.count(did)
                 else:
@@ -200,6 +202,7 @@ class Agent:
             elif self._state == "paused" and self._pause_why == "question":  # "go ahead" is the answer
                 self.task.entry_over = self.task.entry_over or bool(self.task.record.taken.get("plan"))
                 self.task.added.append(text)
+                self.task.held = ""  # the user may have done it, or want something else now
                 self.task.since = 0
             if self._pause_why == "takeover":  # the user may have done it
                 self.task.record.maybe |= self.task.missing
@@ -454,6 +457,8 @@ class Agent:
             return "that was the example text, not a report. Say what happened here"
         if skipped := self._skipped(task, obs):
             return skipped
+        if (held := self._still_held(task, obs, out["done"])) and not claims.says_no(task.words, out["done"]):
+            return held
         bad = None if claims.says_no(task.words, out["done"]) else whens.wrong(_when(task), obs)
         if bad and bad not in task.reminded:
             task.reminded.add(bad)
@@ -514,6 +519,22 @@ class Agent:
         if task.last_useless and (task.last_kind not in ("key", "link") or not task.effects):
             return "the last action changed nothing. Try another way, such as scrolling to find the right control"
         return None
+
+    def _same_place(self, place: tuple, obs: Observation) -> bool:
+        """Whether this is still the form it was. A choice may offer more or less after a new date."""
+        app, url, window, controls = place
+        kept = {c for c in controls if c in _controls(obs)}
+        return (app, url, window) == (obs.app, obs.url, obs.window) and len(kept) * 10 >= len(controls) * 8
+
+    def _still_held(self, task: Task, obs: Observation, report: str) -> str | None:
+        """Whether the button that had to wait for a correction was never pressed after it."""
+        if claims.hands_off(task.words) or any(claims.barred(t) for t in [task.request, *task.added]) or (
+                claims.not_possible(report)):
+            return None
+        if not task.held or task.took_over or task.own_time or task.record.taken or not any(
+                o.label == task.held and o.interactive for o in obs.elements):
+            return None
+        return f'"{task.held}" had to wait and was not pressed since, so nothing is saved yet. Press it now'
 
     def _made_up(self, task: Task, obs: Observation, report: str) -> bool:
         """Whether the report claims a booking that was never made. The request may ask for one in words that `owed`
@@ -629,6 +650,8 @@ class Agent:
             task.left_out.clear()
             task.drops = 0
             return False
+        if e is not None and e.label == task.held:
+            task.held = ""  # so do not insist on it either
         task.history.append(what + _LEFT_OUT)
         self.log(f"  not asked for, so left out: {what}")
         task.left_out.append(("fill" if step["do"] == "fill" else "press", _key(e)) if e is not None else what)
@@ -681,8 +704,35 @@ class Agent:
             self._ask(task, f"I could not set the day and time as I understood them: {problem}. What should I do?")
         task.history.append(what + _HELD + problem)
         self.log(f"  held back: {what}, {problem}")
-        if fix := whens.repair(wish, step, e, obs):  # what belongs there is known, so there is nothing to think about
-            self._act(task, obs, {"do": "fill", "text": fix[1]}, fix[0])
+        if e is not None and whens.moves_on(step, e, obs) and not whens.misses(wish, e, obs, _pressed(task)):
+            task.held = e.label
+        if not (fix := whens.repair(wish, step, e, obs, _pressed(task))):
+            return True
+        # What belongs there is known, so there is nothing to think about, and then the held step can go on.
+        if e is None:
+            at, text = fix
+            self._act(task, obs, {"do": "click"} if text is None else {"do": "fill", "text": text}, at)
+            return True
+        place, only = (obs.app, obs.url, obs.window, _controls(obs)), [o for o in obs.elements if o.label == e.label]
+        for _ in range(8):
+            at, text = fix
+            was, obs = obs, self._act(task, obs, {"do": "click"} if text is None else {"do": "fill", "text": text}, at)
+            again = _rematch(e, obs)
+            if (again is None or task.last_kind in ("failed", "refused") or task.last_useless and text is not None
+                    or task.unsure or len(only) != 1 or not self._same_place(place, obs)
+                    or whens.reset(wish, was, obs, at)
+                    or [o.label for o in obs.elements].count(e.label) != 1):  # look at it again first
+                return True
+            if not whens.objection(wish, step, again, obs, _pressed(task)):
+                if claims.hands_off(task.words) or any(claims.barred(t) for t in [task.request, *task.added]):
+                    task.held = ""  # "but don't save it": never press it without being told to
+                    return True
+                if whens.backwards(wish, obs):
+                    return True
+                self._steps(task, obs, [again], [{**step, "id": 1}])
+                return True
+            if not (fix := whens.repair(wish, step, again, obs, _pressed(task))):
+                return True
         return True
 
     def _steps(self, task: Task, obs: Observation, shown: list[Element], steps: list[dict]) -> None:
@@ -800,6 +850,10 @@ class Agent:
                 return self._count(task, step, what, fresh)
             obs = fresh
         self._check()
+        if step["do"] == "menu" or step["do"] == "key" and re.search(
+                r"\b(return|enter)$|\b(cmd|command|ctrl|control|meta)\+s$", step.get("text", ""), re.I) or (
+                e is not None and (e.label == task.held or step["do"] != "fill" and _SAVES.match(e.label))):
+            task.held = ""  # this may save it, also when it is interrupted
         self.target.hud("acting", what, e.frame if e else None)
         self.log(f"  {what}")
         try:
@@ -910,6 +964,8 @@ class Agent:
         task.last_useless = False
         task.own_time = task.own_time or whens.moves_on(step, e, None)  # what is on screen now may be the next form
         task.record.maybe |= {k for k in task.missing if claims.serves({k}, step, e)}
+        if whens.moves_on(step, e, None) and "plan" in task.owed:
+            task.unsaved.clear()  # it may be saved, so do not insist on saving
         if risk:
             task.agreed.append(risk)
 
@@ -1050,10 +1106,14 @@ def _seating(task: Task) -> tuple[list[str], set[str]]:
     return [] if over else texts, _pressed(task)
 
 
+_SAVES = re.compile(r"\W*(save|book|reserve|confirm|schedule|submit|complete|finish|done|create|send|update|request)\b|"
+                    r"\W*(add|ok|okay|set)\W*$|\W*add (it |this )?to\b", re.I)
+
+
 def _pressed(task: Task) -> set[str]:
     """The labels of the controls used so far."""
     return {m[1] for h in task.history if " -> " in h and _LEFT_OUT not in h and _HELD not in h
-            and (m := re.search(r'"([^"]+)"', h.split(" -> ")[0]))}
+            and not re.search(r"-> (failed|refused|skipped)", h) and (m := re.search(r'"([^"]+)"', h.split(" -> ")[0]))}
 
 
 def _named(task: Task, e: Element) -> bool:

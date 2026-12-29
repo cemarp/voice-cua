@@ -46,6 +46,17 @@ _OBSERVE = r"""
     if (el.onclick || el.hasAttribute('onclick')) return 'button';
     return null;
   };
+  const pressed = el => {
+    const s = el.getAttribute('aria-pressed') ?? el.getAttribute('aria-checked') ?? el.getAttribute('aria-selected');
+    return s === 'true' ? true : s === 'false' ? false : null;
+  };
+  const groupOf = el => {
+    const g = el.closest('[role=radiogroup],[role=group],[role=listbox],[role=menu],[role=tablist],fieldset');
+    if (!g || g === el) return '';
+    const by = g.getAttribute('aria-labelledby');
+    return clean(g.getAttribute('aria-label') || (by && by.split(' ').map(i => document.getElementById(i)?.textContent).join(' '))
+      || g.querySelector(':scope > legend')?.textContent || '');
+  };
   const nameOf = (el, role) => {
     const by = el.getAttribute('aria-labelledby');
     let n = el.getAttribute('aria-label') || (by && by.split(' ').map(i => document.getElementById(i)?.textContent).join(' '));
@@ -100,12 +111,14 @@ _OBSERVE = r"""
         else if (el.getAttribute('aria-expanded')) value = el.getAttribute('aria-expanded') === 'true' ? 'expanded' : 'collapsed';
         const kind = {date: ' (like 2026-05-31)', time: ' (like 14:30)', month: ' (like 2026-05)'}[el.type] || '';
         add(el, r, {role, label: nameOf(el, role) + kind, value, enabled: !el.disabled && el.getAttribute('aria-disabled') !== 'true',
-          focused: el === active, pressable: !editable, editable: editable && !el.readOnly, secure});
+          focused: el === active, pressable: !editable, editable: editable && !el.readOnly, secure,
+          hint: editable && !secure ? clean(el.placeholder || '') : '', chosen: pressed(el),
+          group: editable ? '' : groupOf(el)});
       } else if (el.tagName === 'CANVAS' && visible(el, r)) {
         add(el, r, {role: 'picture', label: clean(el.getAttribute('aria-label')) || 'drawing with parts that are not listed; use look', value: '', enabled: true, focused: false, pressable: false, editable: false, secure: false});
       } else if (!role && !inside && visible(el, r)) {
         const own = clean([...el.childNodes].filter(n => n.nodeType === 3).map(n => n.data).join(' '));
-        const label = el.tagName === 'LABEL' || el.closest('label');
+        const of = el.closest('label'), label = of && of.control;  // the text of a label is in the name of its control
         if (own && !label && reachable(el, r)) add(el, r, {role: /^H[1-6]$/.test(el.tagName) ? 'heading' : 'text', label: own, value: '', enabled: true, focused: false, pressable: false, editable: false, secure: false});
       }
       walk(el, inside || role && role !== 'combobox' && el.tagName !== 'SUMMARY' && !el.querySelector('button,a[href],input,select,textarea'));

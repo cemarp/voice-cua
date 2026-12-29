@@ -1,0 +1,29 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Maple Street Sitters</title><style>
+body{margin:0;font:17px Georgia,serif;background:#fff6ef;color:#402a22}.top{background:#f7c9a9;padding:30px;text-align:center;font-size:30px}.card{max-width:520px;margin:-14px auto 30px;background:#fff;border-radius:16px;box-shadow:0 4px 18px #0002;padding:26px 34px}.f{margin:18px 0}.f>label{display:block;font-weight:bold;margin-bottom:5px}input[type=text],select{width:100%;box-sizing:border-box;font:inherit;padding:9px;border:1px solid #c79b80;border-radius:6px}fieldset{border:1px solid #e7c8b4;border-radius:8px}fieldset label{display:block;padding:4px}#go{width:100%;padding:13px;font:bold 18px Georgia;background:#a8432f;color:#fff;border:0;border-radius:8px;cursor:pointer}#err{color:#b00020}#ok{color:#23682f}
+</style></head><body>
+<div class="top">Maple Street Sitters</div><div class="card"><h2>Book a babysitter</h2><div class="f"><label for="who">Sitter</label><select id="who"><option value="">Pick a sitter</option><option>Nadia</option><option>Owen</option><option>Priti</option></select></div>
+<div class="f"><label for="on">Date, MM/DD/YYYY</label><input type="text" id="on" autocomplete="off"></div><div class="f"><label for="at">Arrival time</label><select id="at"><option value="">Pick a time</option></select></div>
+<fieldset><legend>Length of stay</legend><label><input type="radio" name="stay" value="120" checked> Two hours</label><label><input type="radio" name="stay" value="180"> Three hours</label><label><input type="radio" name="stay" value="240"> Four hours</label><label><input type="radio" name="stay" value="300"> Five hours</label><label><input type="radio" name="stay" value="360"> Six hours</label></fieldset>
+<p id="err" role="alert"></p><button id="go">Book sitter</button><p id="ok" role="status"></p><h2>Upcoming</h2><div id="list"></div></div>
+<script>
+var $=function(i){return document.getElementById(i)},pad=function(n){return (n<10?'0':'')+ +n};
+function key(y,m,d){var x=new Date(y,m-1,d);return x.getFullYear()==y&&x.getMonth()==m-1&&x.getDate()==d?y+'-'+pad(m)+'-'+pad(d):null}
+function inDays(n){var x=new Date();x=new Date(x.getFullYear(),x.getMonth(),x.getDate()+n);return key(x.getFullYear(),x.getMonth()+1,x.getDate())}
+function words(k,loc){var p=k.split('-');return new Date(p[0],p[1]-1,p[2]).toLocaleDateString(loc||'en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}
+function clock(t){var h=+t.slice(0,2);return (h%12||12)+t.slice(2)+(h<12?' AM':' PM')}
+function mins(t){return t.slice(0,2)*60+ +t.slice(3)}
+function hm(m){return pad(Math.floor(m/60))+':'+pad(m%60)}
+function state(d,s,e){window.whenState={date:d||null,start:s||null,end:e||null}}
+var last=null;
+
+var sits=[{sitter:'Nadia',date:inDays(6),start:'18:00',end:'21:00'}],seedSits=JSON.stringify(sits);
+for(var i=420;i<=1290;i+=30)$('at').add(new Option(clock(hm(i)),hm(i)));
+function day(){var m=$('on').value.trim().match(/^(\d\d?)\/(\d\d?)\/(\d{4})$/);return m&&key(+m[3],+m[1],+m[2])}
+function stay(){return +document.querySelector('[name=stay]:checked').value}function a(){return $('at').value||null}function z(){return a()&&hm(mins(a())+stay())}
+function sync(){state(day(),a(),z())}
+$('on').oninput=$('at').onchange=sync;document.querySelectorAll('[name=stay]').forEach(function(r){r.onchange=sync});
+function draw(){$('list').innerHTML='';sits.forEach(function(k){var l=document.createElement('p'),b=document.createElement('button');l.textContent=k.sitter+', '+words(k.date,'en-US')+', '+clock(k.start)+' to '+clock(k.end)+' ';b.textContent='Cancel sitter';b.onclick=function(){sits.splice(sits.indexOf(k),1);$('ok').textContent='Cancelled.';draw()};l.append(b);$('list').append(l)})}
+$('go').onclick=function(){var w=$('who').value,d=day(),s=a(),e=z(),x=!w?'Please pick a sitter.':!d?'Please write the date as MM/DD/YYYY, with the year.':d<inDays(0)?'That date is in the past.':!s?'Please pick an arrival time.':mins(s)+stay()>1410?'Sitters leave by 11:30 PM.':sits.some(function(k){return k.sitter===w&&k.date===d&&k.start<e&&s<k.end})?w+' is busy then.':'';$('err').textContent=x;$('ok').textContent='';if(x)return;
+sits.push({sitter:w,date:d,start:s,end:e});$('who').value=$('on').value=$('at').value='';document.querySelector('[name=stay]').checked=true;state(d,s,e);draw();$('ok').textContent=w+' is booked for '+words(d,'en-US')+', '+clock(s)+' to '+clock(e)+'.'};
+sync();draw();
+</script></body></html>

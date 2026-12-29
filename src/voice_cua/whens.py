@@ -28,7 +28,7 @@ _CLOCK = re.compile(
     rf"(?P<word>noon|midday|midnight)\b|"
     rf"(?:(?:(?P<half>half)|(?P<quarter>(?:a )?quarter)|(?P<mins>\d\d?(?= minutes| past| after)|five|ten|"
     r"twenty(?:[- ]five)?)(?: minutes)?) "
-    rf"(?P<side>past|after|to|before|of|till) )(?P<h1>{_H})\b(?!:)(?: o.?clock\b)?{_HALF}?|"
+    rf"(?P<side>past|after|to|before|of|till) )(?P<h1>{_H}|midnight|noon|midday)\b(?!:)(?: o.?clock\b)?{_HALF}?|"
     rf"(?P<h2>{_H})(?:(?P<colon>[:.])(?P<m2>[0-5]\d)\b|[ -](?P<m3>{_M})\b(?![ -]?(?:min|hour|people|day)))"
     rf"(?: o.?clock\b)?{_HALF.replace('ap', 'ap2')}?|"
     rf"(?P<h4>{_H})(?:(?P<oclock> o.?clock\b){_HALF.replace('ap', 'ap4')}?|{_HALF.replace('ap', 'ap3')})|"
@@ -40,7 +40,7 @@ _PLAIN_END = re.compile(
     r"please|the|my|our|sharp|called|titled|named|about|because|so|then|(?:mon|tues|wednes|thurs|fri|satur|sun)day|"
     r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)\b)", re.I)
 _AT = re.compile(r"\b(at|from|starts?|starting|starting at|begins|till|til|until|ends?|ending)\s*$", re.I)
-_ENDING = re.compile(r"\b(until|till|til|(is |'s |it.?s )?(done|over|finished|finishes|ends|ending)"
+_ENDING = re.compile(r"\b(until|till|til|(is |'s |it.?s )?(done|over|finished|finishes|finishing|ends|ending)"
                      r"( (by|at))?|end(ing|s)? (at|time( is| of)?|by))\s*$", re.I)
 _JOIN = re.compile(r"\s*(?:to|till|til|until|through|[-–])\s*", re.I)
 _PART = re.compile(r"\b(?:(?:in the|at|this|late in the) )?(morning|afternoon|evening|tonight|night)\b", re.I)
@@ -50,13 +50,15 @@ _NAMED_PART = re.compile(r"\b(night|evening|morning|afternoon) (shift|class|cour
                          r"film|girls.?|"
                          r"curry|opening|open|hen|stag|bonfire) (morning|night|evening)s?\b", re.I)
 _LENGTH = re.compile(
-    r"\b(?:(?P<half>half[- ]?(?:an?[- ])?hour|half[- ]hour)|(?P<one>an|one)[- ]hour(?P<plus> and a half)?|"
+    r"(?<![:.\d])\b(?:(?P<half>half[- ]?(?:an?[- ])?hour|half[- ]hour)|(?P<one>an|one)[- ]hour(?P<plus> and a half)?|"
     r"(?P<n>\d{1,3}|two|three|four|five|six|ten|fifteen|twenty(?:[- ]five)?|"
     r"thirty(?:[- ]five)?|forty(?:[- ]five)?|(?:fifty|sixty|seventy|eighty|ninety)(?:[- ]five)?)"
     r"(?P<nh> and a half)?[- ](?P<unit>minutes?|mins?|hours?)(?: (?:and )?(?P<extra>\d\d|fifteen|thirty|forty[- ]five) "
     r"min(?:ute)?s?| and a (?P<uh>half))?)\b", re.I)
 _NOT_LENGTH = re.compile(r"\s*(before|earlier|early|ahead|in advance|notice|reminder|alert|later|from now|away|after|"
-                         r"drive|warning|to|past|longer|shorter)\b", re.I)
+                         r"drive|walk|ride|journey|warning|to|past|longer|shorter|prior|buffer|break|gap|late|"
+                         r"free|of travel|"
+                         r"heads[- ]up|for (traffic|parking|travel))\b", re.I)
 _NOT_LENGTH_BEFORE = re.compile(r"\b(\w+ty|hundred|in|every|within|after|remind(er)?( me)?|alert( me)?|"
                                 r"at least|up to|about|over|"
                                 r"under|or|(with|and|including|set|plus)( an?)?)\s+$", re.I)
@@ -111,7 +113,8 @@ _COUNTS = re.compile(
 _OTHER = re.compile(
     r"(^|[.!?,;:]\s*|\b(please|can you|could you|would you|will you|to have|and|then|let.?s|just|"
     r"(need|want|like|going|have|got) to|go) )"
-    r"(move|reschedule|postpone|push|shift|change|switch|swap|cancel|delete|remove|extend|lengthen|shorten|bring|"
+    r"(move|reschedule|postpone|push|shift|change|switch|swap|cancel|delete|remove|extend|lengthen|shorten|"
+    r"bring(?! (it |them |her |him )?back)|"
     r"edit|update|correct|fix|decline|accept|join|rsvp)\b|"
     r"\badd .{1,30} to (the|my|our|that|this) (?!.{0,25}\b(calendar|diary|agenda|planner|rota|roster|schedule|"
     r"timetable)\b)|\bmark .* as (?!(on |away|off|all))|"
@@ -128,7 +131,8 @@ _OTHER = re.compile(
 _EXISTING = re.compile(r"\b(my|our|(?<!it.s )(?<!, )the|that|this|his|her|their) (existing |usual )?[^\w§]*$", re.I)
 _TRAVEL = re.compile(r"\b(cab|taxi|uber|ride|lift|(baby)?sitter|parking|hotel|hostel|coach|b&b|airbnb|flights?|fly|"
                      r"trains?|bus|ferry|cruise|rent(al)?|hire|cars?|van|"
-                     r"check[- ]?(in|out)|return|stay|trip|nights?|villa|apartment|cabin)\b", re.I)
+                     r"check[- ]?(in|out)|return|stay|trip|nights|(one|a|1) night(?! (shift|class|out))|villa|"
+                     r"apartment|cabin)\b", re.I)
 # What may be said in a sentence of its own about the entry, and signs of a sentence about something else.
 _ABOUT_IT = re.compile(
     r"\b(i|we)(.ve| have) (got )?(?=(an?|the|my|our|\w+.s) )|\b(i|we)( (need|want)|.d like)\b|\b(we.re|i.m) going\b|"
@@ -167,7 +171,11 @@ _PUTS = re.compile(r"\b(pop|stick|pencil|jot|slot|block( out| off)?|give|sign .{
                    r"let.?s (do|have)|fancy|(i|we).d (like|love)|seats?|set (me|us) up|get \w+ (in|out)|"
                    r"remind|reminder|nudge|get .{1,40}\b(in|on|into|onto|down)|save|hold|register|enrol|"
                    r"add|put|book|make|create|schedule|enter|set up|new|need|want|reserve|get (me|us)|mark|arrange|"
-                   r"plan)\b", re.I)
+                   r"plan|rent|hire|log an?|ask for|sign (me|us|him|her|them)|deliver)\b|"
+                   r"^\W*((a|an|the|one|two|three|four|five|six|§|\w+.s) )?(tickets?|table|taxi|cab|court|"
+                   r"tennis|padel|squash|"
+                   r"zoom|lunch|dinner|breakfast|haircut|massage|meeting|appointment)\b(?![^.]* (is|was|are|"
+                   r"were)\b)", re.I)
 # "I need" and "get me" may also ask for old mail or a file.
 _BOOKABLE = re.compile(r"\b(appointment|meeting|call|booking|reservation|slot|session|lesson|class|court|"
                        r"table|hair ?cut|"
@@ -180,7 +188,7 @@ _ONLY_WANTS = re.compile(r"\b(need|want|get (me|us)|new)\b", re.I)
 # "Lunch with Maya on Friday and dinner with Sam at 8"
 _SECOND = re.compile(r"\band (then )?(an? |lunch|dinner|breakfast|brunch|drinks|coffee|gym|dentist|doctor|"
                      r"yoga|meeting|call|"
-                     r"hair ?cut|massage|swim|\w+ with )", re.I)
+                     r"hair ?cut|massage|swim|\w+ with )(?! ?(it|them|her|him)\b)", re.I)
 _CALENDAR = re.compile(r"\b(in|on|into|onto|to) (the |my |our |\w+.s )?((google|apple|outlook|work|personal|family|"
                        r"shared|team|home) )?(calendar|diary|agenda|planner|rota|roster|schedule|"
                        r"timetable)\b(?! (page|app|site|settings))", re.I)
@@ -199,7 +207,7 @@ _HOURLY = re.compile(
     r"rehearsal) room|"
     r"rehearsal|practice|fitting|tasting|plumber|electrician|photographer|someone out)\b", re.I)
 _STAYS = re.compile(r"\b(hotel|hostel|b&b|guest ?house|flights?|trains?|coach|bus|ferry|tickets?|taxi|cab|van|car|"
-                    r"double|twin|nights?)\b", re.I)
+                    r"double|twin|nights|(one|a|1) night)\b", re.I)
 _CARELESS = re.compile(r"\b(any ?time|whenever|(?<!did )you (pick|choose|decide)|(doesn.?t|does not|don.?t|"
                        r"do not) (matter|mind|"
                        r"care)|whatever|no time|not sure|don.?t know)\b", re.I)
@@ -226,9 +234,10 @@ class Wish:
     travel: bool = False  # a stay or a journey: when it ends is another matter
     all_day: bool = False
     reminder: bool = False  # it is about the reminder itself
+    length: int | None = None  # in minutes
 
     def __bool__(self) -> bool:
-        return bool(self.days or self.start or self.end)
+        return bool(self.days or self.start or self.end or self.length)
 
 
 def _number(word: str) -> int:
@@ -256,7 +265,9 @@ def _clock(m: re.Match) -> frozenset[int]:
         return frozenset({0 if m["word"].lower() == "midnight" else 720})
     if m["h1"]:
         minute = 30 if m["half"] else 15 if m["quarter"] else _number(m["mins"])
-        found = _times(_number(m["h1"]), 0, m["ap"])
+        at = m["h1"].lower()
+        found = frozenset({0 if at == "midnight" else 720}) if at in ("midnight", "noon", "midday") else _times(
+            _number(at), 0, m["ap"])
         back = m["side"].lower() in ("to", "before", "of", "till")
         return frozenset((t + (-minute if back else minute)) % 1440 for t in found)
     if m["h2"]:
@@ -302,6 +313,13 @@ def _on_half(times: frozenset[int], part: str) -> frozenset[int]:
 _COUNTED = re.compile(r"\b(table|party|dinner|lunch|breakfast|booking|reservation|tickets?|seats?|people)\b", re.I)
 
 
+_ARRIVES = re.compile(r"\b(arriv(es?|ing)|gets? (in|there)|getting (in|there)|lands?|landing)( at| by)?\s*$", re.I)
+# "Book the 9:42 train", "sign me up for the 9 am class": one of several that are offered.
+_ONE_OF = re.compile(r"\b(book|reserve|take|get|sign (me|us|him|her) up for|join|tickets? for)( me| us)?( on|"
+                     r" onto| in)?( for)? "
+                     r"the $", re.I)
+
+
 def _said(text: str, spots: list | None = None) -> tuple[frozenset[int], frozenset[int], str] | None:
     """Start, end and what is left of the text. None when the times are not clear."""
     found: list[tuple[re.Match, bool]] = []
@@ -344,7 +362,8 @@ def _said(text: str, spots: list | None = None) -> tuple[frozenset[int], frozens
                 and re.search(r"\bat\s*$", before, re.I)):
             return None
         # "my 3 pm meeting" is there already
-        if _EXISTING.search(before) and not re.match(r" (slot|opening)\b", text[m.end():]):
+        if _EXISTING.search(before) and not re.match(r" (slot|"
+                                                     r"opening)\b", text[m.end():]) and not _ONE_OF.search(before):
             return None
         if m["word"] and not joined and not re.search(
                 r"\b(at|from|until|till|today|tomorrow|day|§)\W*$|§\W*$", before, re.I):
@@ -372,6 +391,8 @@ def _said(text: str, spots: list | None = None) -> tuple[frozenset[int], frozens
     for p in parts:
         rest = _blank(rest, p)
     ends = [joined or bool(_ENDING.search(text[:m.start()])) for m, joined in found]
+    if len(found) == 2 and not any(ends) and _ARRIVES.search(text[:found[1][0].start()]):
+        ends[1] = True  # "it leaves at five to eight and gets in at twenty past one"
     if not found:
         return frozenset(), frozenset(), rest
     if len(found) == 1:
@@ -505,6 +526,27 @@ def _month_of(name: str) -> int:
     return next(i for i, x in enumerate(_MONTHS, 1) if x.startswith(name.lower()[:3]))
 
 
+# Lengths in other words: "three quarters of an hour", "an hour and a quarter", "1.5 hours", "two and a half hours".
+_SPAN = re.compile(
+    r"\b(?:(?P<three>three[- ]quarters of an hour)|(?P<quarter>(?:a )?quarter of an hour)|"
+    r"(?P<couple>a couple of|couple of) hours|"
+    r"(?P<n>an|one|two|three|four|five|1?\d) hours? and (?:(?P<q>a quarter)|(?P<tq>three quarters)|"
+    r"(?P<m>\w+) minutes)|"
+    r"(?P<w>one|two|three|four|five|1?\d)(?:(?P<dot>[.,]5)| ?(?P<frac>1/2|½)| and a half) hours?)(?!\w)|"
+    r"(?P<only>½|1/2) (?:an )?hour\b", re.I)
+
+
+def _minutes(m: re.Match) -> str:
+    if m["three"] or m["quarter"] or m["couple"] or m["only"]:
+        return f"{45 if m['three'] else 15 if m['quarter'] else 120 if m['couple'] else 30} minutes"
+    if m["w"]:
+        return f"{_number(m['w']) * 60 + 30} minutes"
+    hours = 1 if m["n"].lower() == "an" else _number(m["n"])
+    if m["m"] and not (m["m"].isdigit() or m["m"].lower() in _TENS or m["m"].lower() == "five"):
+        return m[0]
+    return f"{hours * 60 + (15 if m['q'] else 45 if m['tq'] else _number(m['m']))} minutes"
+
+
 def _plain(text: str, today: date) -> tuple[str, list[tuple[str, date]]]:
     """The words with less usual ways to name a day or time replaced by usual ones, and the days found on the way."""
     found: list[tuple[str, date]] = []
@@ -568,6 +610,7 @@ def _plain(text: str, today: date) -> tuple[str, list[tuple[str, date]]]:
     text = re.sub(r"\b(remind \w+) about\b", r"\1", re.sub(r"\bthrough to\b", "through", text, flags=re.I), flags=re.I)
     text = re.sub(r"\bfor the hour\b", "for an hour", text, flags=re.I)
     text = _ASIDE.sub("", _ABOUT.sub("", text))
+    text = _SPAN.sub(_minutes, text)
     text = re.sub(rf"\bhalf (?=({_H})\b(?! ?(hour|an?\b)))", "half past ", text, flags=re.I)
     text = re.sub(r"\b(at|from|till|until|by) ([01]\d|2[0-3])([0-5]\d)\b(?!-| ?(st|street|"
                   r"road))", r"\1 \2:\3", text, flags=re.I)
@@ -584,6 +627,12 @@ def _real(year: int, month: int, day: int) -> date | None:
         return date(year, month, day)
     except ValueError:
         return None
+
+
+# What may stand between a weekday and its date.
+_SAME_DAY = re.compile(r"(\W|\b(the|on|at|from|to|till|until|for|and|in|s|is|it|that|this|which|a|coming|"
+                       r"morning|afternoon|"
+                       r"evening|night|o.clock)\b)*", re.I)
 
 
 def _dates(text: str, today: date) -> tuple[frozenset[date], frozenset[date], str] | None:
@@ -604,6 +653,8 @@ def _dates(text: str, today: date) -> tuple[frozenset[date], frozenset[date], st
         return days[0], frozenset(), rest
     a, b = found
     between = text[a.end():b.start()]
+    if re.search(r"[.!?;]\s", between) or _ASIDES.search(between):
+        return None
     if re.fullmatch(r"\W*(to|through|thru|until|till|[-–])\W*", between, re.I) or (
             re.fullmatch(r"\W*and\W*", between, re.I) and re.search(r"\bbetween\s*$", text[:a.start()], re.I)):
         if len(days[0]) != 1 or a["nth"] and not b["nth"]:  # "the 5th to the 8th of March"
@@ -620,7 +671,8 @@ def _dates(text: str, today: date) -> tuple[frozenset[date], frozenset[date], st
         rest = re.sub(r"\bbetween(?=\s*§)", "§", rest, flags=re.I)
         return (days[0], frozenset({last}), rest) if last > first else None
     if not re.search(r"[.!?;]", between) and len(days[0]) == 1 and not a["nth"] and (
-            _CLOCK.search(between) and re.search(r"\b(until|till|to|through)\b", between, re.I) or re.search(
+            _CLOCK.search(between) and re.search(r"\b(until|till|to|through)\W*§*\W*(on )?(the )?$",
+                                                 _CLOCK.sub(lambda m: "§" * len(m[0]), between), re.I) or re.search(
                 r"\b(leav(e|ing)|back|home|check(ing)?[- ]out|return(ing)?)\b", between, re.I)):
         first = min(days[0])
         try:
@@ -628,10 +680,14 @@ def _dates(text: str, today: date) -> tuple[frozenset[date], frozenset[date], st
                 d for d in _day(b, first) if d >= first)
         except ValueError:
             return None
-        rest = re.sub(r"\b(until|till|to|through|leav(e|ing)|back|home|check(ing)?[- ]out|return(ing)?)\b", "§", rest)
+        rest = re.sub(r"\b(until|till|to|through)\b(?=\W*§)|\b(leav(e|ing)|back|home|check(ing)?[- ]out|"
+                      r"return(ing)?)\b",
+                      "§", rest)
         return (days[0], frozenset({last}), rest) if last > first else None
     for x, y, d in ((a, b, days[1]), (b, a, days[0])):  # "Friday January 1st", "tomorrow, Monday"
         if x["wd"] and not x["s"]:
+            if not _SAME_DAY.fullmatch(_length(_CLOCK.sub("§", between))[1]):
+                return None  # "on Monday, prices go up on March 1st"
             fit = frozenset(z for z in d if z.weekday() == _WEEK.index(x["wd"].lower()))
             return (fit, frozenset(), rest) if fit and not y["wd"] else None
     return None
@@ -647,6 +703,7 @@ class _Read:
     end: frozenset[int] = frozenset()
     length: int | None = None
     rest: str = ""
+    unsure: bool = False  # there is a time in the words, but not clearly that of the entry
 
     @property
     def any(self) -> bool:
@@ -689,23 +746,367 @@ def _accounted(rest: str) -> bool:
                for i, part in enumerate(re.split(r"[.!?;,]+(?=\s|$)", rest)))
 
 
+# The second, looser reading: one part of the request at a time.
+_CHANGES = re.compile(_OTHER.pattern.split(r"|\b(moved")[0] + "|"
+                      r"\b(moved|reschedul\w+|postpon\w+|pushed|cancell?ed|instead of|rather than|read me|"
+                      r"what.s|what is|"
+                      r"when.s|when is|look up|check (if|whether|what|when)|log my|show me|timer|alarm|"
+                      r"longer|shorter|take \w+ off|can.t make|every|each|weekly|daily|monthly|(mon|tues|"
+                      r"wednes|thurs|fri|satur|sun)days|"
+                      r"transactions|receipts?|expenses?|invoices?|mileage|timesheet)\b", re.I)
+# Moving or changing an entry that exists.
+_ALTERS = re.compile(rf"^\W*(please )?play\b|\binstead\b|\b(put|push|move|shift)\b.{{1,40}}\bback (to|by|an?|"
+                     rf"\d|{'|'.join(_HOURS)})\b|"
+                     rf"\bget rid of|\bscrap\b|\bdrop (my|the|our)\b|(have|.ve) (already )?booked\b|"
+                     rf"\bwant it (at|on)\b|"
+                     rf"\bmake it (at|on|the|start|finish|end|later|earlier|for \w+ (people|of us)|{_DAY})\b|"
+                     rf"\bmake (my|our|the) (?!(booking|reservation|appointment)\b)", re.I)
+# A day that is worked out from another one, or a choice between two.
+_RELATIVE = re.compile(r"\b(day|night|evening|morning|afternoon|week|weekend|days|nights|weeks) (before|"
+                       r"earlier|later|prior|"
+                       r"after(?! (tomorrow|next)))\b|\b(previous|following|the next) (day|night|evening|morning|"
+                       r"afternoon|week)\b|\bthat " + _DAY + r"\b", re.I)
+_SETTLED = re.compile(r"\b(wanted|agreed|settled|decided|suggested|offered|proposed|preferred)\b", re.I)
+_ANOTHER = re.compile(r"^\W*((and|oh) )?(also|then|plus|after (that|this))\b(?!.*\b(it|that|this)\b)", re.I)
+_SAME = re.compile(r"\b(add|put|book|make|create|schedule|enter|get|need|want|reserve|mark|arrange|set|have|"
+                   r"note|log|save|"
+                   r"hold|pop|stick|squeeze|fit)( \w+)? (it|that|this|them|me|us|one|him|her|a slot|a place|"
+                   r"(an|the) appointment|the (booking|reservation))\b", re.I)
+_LOOKS = re.compile(r"^\W*((please|can you|could you) )*(go to|open|find out|look|search|show|check|what|who|"
+                    r"when|where|is|are|"
+                    r"do|does|did|how)\b", re.I)
+# What may stand beside a length that is the entry's own: "it's an hour", "forty minutes should do", "for 45 minutes".
+_OF_LENGTH = re.compile(r"\b(it|its|that|this|they|he|she|we|i|you|s|is|ll|will|d|re|be|should|would|do|does|"
+                        r"about|around|"
+                        r"roughly|approximately|takes?|needs?|lasts?|runs?|goes|on|for|plenty|enough|fine|"
+                        r"ideal|great|good|"
+                        r"best|only|just|so|the|a|an|one|quick|long|max|tops|session|lesson|class|meeting|"
+                        r"appointment|call|"
+                        r"slot|visit|booking|court|please|thanks|ok|okay|probably|starting|starts?|begins?|at|"
+                        r"from|and|to|"
+                        r"want|like|have|make|half|x+|then|of|in|total|altogether|usually|normally|each|play|"
+                        r"stay)\b", re.I)
+_OTHERS_TIME = re.compile(r"^\W*((and|but|because|so|as|since) )*(((my|our|his|her|their|the|"
+                          r"\w+.s)( \w+){1,3}?(.s| is| are| starts?| "
+                          r"begins?| goes)|yoga is|school is|(we|i)(.re|.m| are| am) (going|off|flying|seeing|due)|"
+                          r"(we|i)(.ve| have)( got)? (an?|the|my|our|tickets)) .*§|(we|i)(.ve| have)( got)? .*§)", re.I)
+_OWN_EVENT = re.compile(r"\b(class|lesson|session|appointment|meeting|slot|booking|reservation|start|"
+                        r"kick[- ]?off|pick[- ]?up|"
+                        r"drop[- ]?off|collection|check[- ]?in|course|call|"
+                        r"tour|visit)"
+                        r"\b", re.I)
+
+_INTO_PLAN = re.compile(r"\badd (it|this|that) to (the|my|our) ((\w+ )?(plan|planner|diary|calendar|schedule|agenda|"
+                        r"timetable|rota))\b", re.I)
+_BACKGROUND = re.compile(r"\b(expir\w+|runs? out|ran out|running out|due|deadline|dated|was|were|had|did|"
+                         r"happened|took|met|"
+                         r"saw|went|ran|came|worked|missed|attended|born|birth|since|ago|last|until then|used to|"
+                         r"already|usually|normally|(i|we|he|she|they) ((?!need\b)\w+ed|spoke|left|got|made|won|lost|"
+                         r"ate))\b", re.I)
+_PARTS = re.compile(r"(?<!\b[ap]\.m)[.!?;]+\s+|,?\s+(?=(?:so|but|because)\b)|,\s+(?=(?:can|could|would|will|"
+                    r"please)\b)", re.I)
+_POINTS = re.compile(r"\b(add|put|pop|stick|book|block|mark|enter|note|get|schedule|log|need|want|pencil|jot|save|make|"
+                     r"arrange|reserve|have|plan)( \w+)? (it|that|this|those|them|him|her|us in|me in)\b|"
+                     r"\bbook (me|us) (on|onto|in for) (it|that|this)\b|\bnote of (it|that|this)\b|\b(can|"
+                     r"could|should) (it|that|this) go (in|on|into|onto)\b|"
+                     r"\bthe (booking|reservation|appointment)\b", re.I)
+_POINTS_AT_IT = re.compile(r"\b(it|that|this|those|them)\b|\bthe (booking|reservation|appointment)\b", re.I)
+_VAGUE = re.compile(r"\b(between|or|either|some ?time|any ?time|home|free|available|earliest|latest|not|"
+                    r"no later|except|"
+                    r"unless|before|after|late|close|closes|onwards)\b|\b(we.re|i.m|we are|i am) in\b", re.I)
+_NOT_THEN = re.compile(r"\b(before|by|after|until|till|since|not|or|except|than|past)\s+(about |"
+                       r"around )?(the )?$", re.I)
+# "Monday after next", "the 5th in Feb": the date is not the one it seems to be.
+_MORE_DATE = re.compile(rf"\b(after next|week after|weeks?|months?|fortnight|the following|(in|of) {_MONTH}|"
+                        rf"weekend)\b", re.I)
+_ODD_TIME = re.compile(rf"({_NUMBERS}|\b(minutes?|hours?)\b)[^§\w]*(\b(to|past|or|and|for|by|of|minutes|"
+                       rf"hours) ?){{0,2}}§|"
+                       rf"§[^§\w]*(\b(to|past|or|and|for|by|of) ?){{0,2}}({_NUMBERS})|\b(at|for|from|till|"
+                       rf"until) {_H}\b|"
+                       r"§ ?(\w+ \w+ time|\w+ time|utc|gmt|cet|[ecmp][sd]?t|cest|bst|ist|jst|eastern|central|pacific|"
+                       r"mountain|onwards?|is|isn.t|was|does|doesn.t|won.t)\b", re.I)
+_GOES = re.compile(r"\b(lands?|landing|departs?|leaves|arriv\w+|opens?|doors|closes?|shuts?|notify|allow)\b", re.I)
+_NIGHTS = re.compile(rf"\b(an?|{'|'.join(_HOURS)}|\d\d?) (night|week)s?\b(?=\W|$)", re.I)
+_SLEEPS = re.compile(r"\b(hotel|hostel|b&b|airbnb|guest ?house|campsite|cabin|cottage|villa|apartment|flat|lodge|room|"
+                     r"stay\w*|tent|kennels?|cattery)\b", re.I)
+
+
+def _side_lengths_out(text: str) -> str:
+    """The text without the lengths of something else: "the drive takes 40 minutes", "I'll be 10 minutes late"."""
+    out, text = [], re.sub(r"\bfor the hour\b", "for an hour", text, flags=re.I)
+    for part in re.split(r"((?<!\b[ap]\.m)[.!?;]+\s+)", text):
+        asks = _PUTS.search(part) and not re.match(r"\W*(they|he|she)\b", part, re.I)
+        timed = _DATE.search(part) or _CLOCK.search(_length(part)[1])
+        for clause in re.split(r"[,:]\s+|\s+and\s+", part):
+            if _GETTING_THERE.match(clause):
+                part = part.replace(clause, "x")
+                continue
+            rest = _length(clause)[1]
+            if rest != clause and _NO_LENGTH.search(rest) or rest != clause and _ANOTHER.search(part):
+                part = part.replace(clause, rest.replace("§", "x"))
+                continue
+            if asks and (clause == part or _PUTS.search(clause) or not re.match(r"\W*(i|we|you|he|she|they|"
+                                                                                r"it)\b", clause, re.I)):
+                continue
+            if rest == clause or timed and re.search(r"\bfor (about |around )?§", rest):
+                continue
+            if re.search(r"[a-z]{2}", _OF_LENGTH.sub(" ", _BARE.sub(" ", _dates_out(rest))), re.I):
+                part = part.replace(clause, rest.replace("§", "x"))
+        out.append(part)
+    return "".join(out)
+
+
+# A sentence that takes something back: "No, Saturday", "Sorry, 8 pm", "Actually Saturday is better".
+_TAKES_BACK = re.compile(r"^\W*(no|nope|sorry|actually|wait|hang on|hold on|oh|oops|hmm|um+|uh|er+|ah|well|"
+                         r"i mean|i meant|"
+                         r"scratch that|rather|make (that|it)|or|correction|my mistake|my bad|apologies|pardon|"
+                         r"(on )?(second thoughts?|reflection)|let.?s say)\b|\b(is|would be|.d be|"
+                         r"works) better\b", re.I)
+_GETTING_THERE = re.compile(r"\W*(the|my|our) (drive|walk|journey|ride|commute|trip)\b.*\b(minutes?|hours?)\b", re.I)
+_BARE = re.compile("§+")
+# A price for it, or a length that is turned down.
+_NO_LENGTH = re.compile(r"[£$€]|\b(pounds?|dollars?|euros?|quid|costs?|charges?|per|only (get|have)|been)\b|"
+                        r"(?<!at )(?<![:.\d])\b\d+ for §|§ for \d|\b(the|my|our) (drive|walk|journey|ride|"
+                        r"commute|trip)\b|"
+                        r"\b(don.t|doesn.t|won.t|not|never|no)\b[^§]*§", re.I)
+
+
+def _others_time(part: str, asking: str, day: bool = False) -> bool:
+    """Whether a remark tells the time of something else: "Get me a haircut on Friday. My interview is at 3 pm"."""
+    if _PUTS.search(part.split("§")[0]) and not re.match(r"\W*(i|"
+                                                         r"we)\b", part, re.I) or not (m := _OTHERS_TIME.match(part)):
+        return False
+    about = m[0].split("§")[0]
+    if _OWN_EVENT.search(about) or day and re.match(r"\W*(i|we)\b", about, re.I):
+        return False
+    known = set(re.findall(r"[a-z]{4,}", asking.lower()))
+    return not known & {w for w in re.findall(r"[a-z]{4,}", about.lower()) if w not in ("starts", "going", "have")}
+
+
+# Where somebody or something else begins after a comma: "..., there's a strike on Monday".
+_ASIDES = re.compile(r",\s+(?=(?:(?:i|we|you|he|she|they|it|there|that)\b|(?:my|our|his|her|their|"
+                     r"the)(?: \w+){1,3} (?:is|are|has|"
+                     r"starts?|gets?|goes|lands?|comes?)\b|(?:my|our|his|her|their|"
+                     r"the(?! one))(?: \w+){1,3}(?:.s| \w+s)\b|"
+                     r"\w+(?: is| has| can| can.t| will| won.t| works)\b)(?! ?(?:§|please)))|\s+(?=(?:because|"
+                     r"since|as (?:i|"
+                     r"we|my|our|the))\b)", re.I)
+# How a remark about the entry itself begins: "It's at 3", "from nine till ten", "Ninety minutes, please".
+_ITSELF = re.compile(rf"^\W*(?:(?:and|so|but|ok|okay|say|maybe|please|ideally|preferably) )*(?:§|\d|{_H}\b|"
+                     r"(?:at|from|around|about|for|between|till|until|by|starting|starts?|it|that|this|which|"
+                     r"he|she|they|there.s one|"
+                     r"(?:i|we)(?:.d| would) (?:like|love|prefer)|(?:i|we) (?:want|need)|make it|noon|midday|"
+                     r"midnight|quarter|half|"
+                     r"morning|afternoon|evening|call (?:it|her|him))\b)", re.I)
+
+
+# All that such a remark may say besides the day, the time and the length.
+_SAID_OF_IT = re.compile(r"(\W|\b(and|so|but|ok|okay|say|maybe|please|ideally|preferably|thanks|at|from|to|"
+                         r"around|about|"
+                         r"for|between|till|until|by|starting|starts?|begins?|it|that|this|which|he|she|they|there|one|"
+                         r"s|d|ll|re|is|are|will|would|should|be|i|we|like|love|prefer|want|need|needs|lasts?|"
+                         r"takes?|runs?|"
+                         r"goes|make|call|her|him|them|in|on|the|morning|afternoon|evening|night|fine|good|"
+                         r"great|perfect|ideal|"
+                         r"best|works|if|possible|sharp|o.clock|first thing|long|as usual|me|us|you|can|all|"
+                         r"both|a|enough|here|works?|do|let|"
+                         r"finish(es)?|ends?|then|just|exactly|half|only|back|up|of|with)\b)*", re.I)
+# A day that is out of the question.
+_BLOCKED = re.compile(r"\b(away|busy|can.?t|cannot|off|flying|fly|working|out|full|fully|booked|but|not|n.t|"
+                   r"except|no|never|"
+                   r"abroad|travell?ing|closed)\b", re.I)
+
+
+def _of_itself(part: str) -> bool:
+    """Whether a remark is about the entry and nothing else: "It's at 3", not "At 3 I have to pick up the kids"."""
+    bare = _length(_dates_out(part))[1]
+    if _CLOCK.search(bare) and (said := _said(bare)):
+        bare = said[2]
+    opens = _ITSELF.search(_dates_out(part)) or re.match(r"\W*let.s\b", part, re.I)
+    return bool(opens and _SAID_OF_IT.fullmatch(bare))
+
+
+# "The class", "kick-off", and nothing more: not "the next class" or "the call with Bob".
+_THE_ENTRY = re.compile(r"\W*(?:(?:and|but|so) )?(?:(?:the|this|that) )?((?:kick|pick|drop|check)[- ]?(?:off|"
+                        r"up|in)|\w+)(?:.s)?"
+                        r"(?= )", re.I)
+
+
+def _of_the_entry(part: str, asking: str) -> bool:
+    """Whether a remark names the entry and then says nothing else: "The class starts at nine", after "Add yoga"."""
+    if _DATE.search(part) or not (told := _THE_ENTRY.match(part)):
+        return False
+    noun = told[1].lower()
+    known = _OWN_EVENT.fullmatch(noun) or len(noun) > 3 and noun in re.findall(r"[a-z]+", asking.lower())
+    return bool(known and _of_itself("it " + part[told.end():].strip()))
+
+
+_NEW_ONE = re.compile(r"\W*(?:(?:please|add|create|make|put in|a|new|calendar|another) )*(?:event|entry|appointment|"
+                      r"booking|meeting|reminder)\W*", re.I)
+_THEIR_WISH = re.compile(r"(?<!\bi )(?<!\bwe )(?<!\bll )\b(want|need)\b", re.I)  # "the kids want to play"
+_MUST = re.compile(r"\b(i|we)(.ve| have| need| want)( got)? to (?!be there|start|go at|come)", re.I)
+
+
+def _by_parts(text: str, today: date, whole: str) -> _Read | None:
+    """The day and time when only some of the words are about them. The part that asks for the entry decides. What it
+    does not say comes from the part that a later "add that" points back at, or from a remark about the entry itself."""
+    text = _NAMED_PART.sub(lambda m: "x" * len(m[0]), _plain(text, today)[0])
+    text = _ALL_DAY.sub(lambda m: "§" * len(m[0]), _COUNTS.sub(lambda m: "§" * len(m[0]), text))
+    parts = [q for p in _PARTS.split(text) if p for q in _ASIDES.split(p) if q]
+    if not any(_PUTS.search(p) or _POINTS.search(p) for p in parts) or _LOOKS.search(text) or (
+            _RELATIVE.search(whole) or _SETTLED.search(whole)):
+        return None
+    clocked = {p for p in parts if _CLOCK.search(p) and _said(_length(_dates_out(p))[1]) not in (
+        None, (frozenset(), frozenset(), _length(_dates_out(p))[1]))}
+    timed = [p for p in parts if _DATE.search(p) or p in clocked]
+    asks = [p for p in parts if _PUTS.search(_THEIR_WISH.sub(" ", p)) and not _POINTS.search(p)
+            and not re.match(r"\W*(they|he|she|"
+                                                                                           r"it)\b", p, re.I)]
+    if len([p for p in timed if p in asks and not _SAME.search(p)]) > 1 or any(_ANOTHER.search(p) for p in timed):
+        return None  # two entries
+    if any(m["nth"] and any(re.search(rf"\b{_MONTH}\b", q, re.I) for q in parts if q != p) and not re.search(
+            rf"\b{_MONTH}\b", p, re.I) for p in parts for m in _DATE.finditer(p)):
+        return None  # "in March ... the 14th"
+    kept = [p for p in parts if not _BACKGROUND.search(p)]
+    if any(p in asks and p not in kept for p in timed):
+        return None  # "the haircut I had on December 3rd"
+    points = max((i for i, p in enumerate(parts) if _POINTS.search(p)), default=-1)
+    if points < 0 and _POINTS.search(whole):  # "can you make a note of that"
+        points = len(parts)
+    exactly = points >= len(parts) or points >= 0 and _POINTS_AT_IT.search(parts[points])  # not just "book me in"
+    asking = " ".join(asks)
+    if points < 0 and _NEW_ONE.fullmatch(asking):  # "New event. Lunch with Bo, Tuesday at one"
+        points, exactly = len(parts), True
+    dated = [p for p in kept if _DATE.search(p)]
+    if not (named := [p for p in dated if p in asks]):
+        named = [p for p in dated if not _BLOCKED.search(p) and (
+            parts.index(p) <= points or not asking or _of_itself(p)
+            or re.search(r"\bthat (morning|afternoon|evening|night|day)\b", asking, re.I))]
+    dated = named
+    if len(dated) != 1 or (dates := _dates(dated[0], today)) is None:
+        return None
+    day = dated[0]
+    if any(re.search(r"\b(or|either)\b", day, re.I) or _NOT_THEN.search(day[:m.start()])
+           for m in _DATE.finditer(day) if not _JOINED_DAYS.search(day)):
+        return None
+    if _MORE_DATE.search(_NIGHTS.sub("§", _dates_out(day))):
+        return None
+    days, last = dates[0], dates[1]
+    nights = [m for p in kept if p == day or p in asks or _of_itself(p) for m in _NIGHTS.finditer(p)
+              if _SLEEPS.search(whole)]
+    if len(nights) == 1 and len(days) == 1 and not last:
+        n = nights[0][1].lower()
+        n = 1 if n in ("a", "an") else _number(n)
+        last = frozenset({min(days) + timedelta(days=n * (7 if nights[0][2].lower() == "week" else 1))})
+
+    def own(p: str) -> bool:
+        if p == day or p in asks or _POINTS.search(p) or parts.index(p) <= points and exactly or _of_itself(p):
+            return True
+        return bool(asking and _of_the_entry(p, asking))
+
+    chosen = [p for p in kept if p in clocked and p in asks] or [p for p in kept if p in clocked and p == day] or [
+        p for p in kept if p in clocked]
+    clear, unsure = [], False
+    for p in kept:
+        bare = _length(_dates_out(p))[1]
+        spots: list = []
+        clocks = _said(bare, spots) if _CLOCK.search(bare) else (frozenset(), frozenset(), bare)
+        if clocks and not spots:
+            if own(p) and (p == day or p in asks or _length(p)[0]):
+                clear.append(p)
+            unsure = unsure or bool(re.search(rf"\b(at|for|from) {_H}\b(?! ?(-|{_MONTH}))|\b(at|from|until|"
+                                              rf"till) ({_NUMBERS})|"
+                                              rf"\d ?[-–] ?\d|^\W*((around|about|say|maybe) )?{_H}\b", bare, re.I))
+        elif clocks is None or _ODD_TIME.search(clocks[2]):
+            unsure = True
+        elif p in chosen:
+            begin = _PUTS.search(bare[:spots[0][0].start()])
+            about = _BY_ITSELF.sub(" ", clocks[2][begin.end() if begin else 0:spots[-1][0].end()])
+            told = p != day and p not in asks and parts.index(p) > points and not _of_itself(p)
+            if own(p) and not _VAGUE.search(clocks[2]) and not _MUST.search(clocks[2]) and (
+                    parts.index(p) <= points or told or not (_ELSEWHERE.search(about) or _GOES.search(about))):
+                clear.append(p)
+                continue
+            unsure = True
+    rest = _dates_out(" . ".join(clear))
+    length, rest = _length(rest)
+    times = _said(rest)
+    if times is None or unsure and (times[0] or times[1]):
+        times, length, unsure = (frozenset(), frozenset(), rest), None, True
+    return _Read(days, last, times[0], times[1], length, times[2], unsure)
+
+
+# "..., starts 19:30": what the entry does.
+_BY_ITSELF = re.compile(_ABOUT_IT.pattern + r"|\b(it|that|which|and) (departs?|leaves|lands|arrives|"
+                                            r"gets in)( at)? (?=§)|[,;] ?(starts?|starting|begins?|beginning|"
+                                            r"kick[- ]?off|from|at)( is| at| from)* (?=§)",
+                        re.I)
+_JOINED_DAYS = re.compile(r"§\W*(to|till|until|through|[-–])\W*§", re.I)
+
+
+def _dates_out(text: str) -> str:
+    for m in list(_DATE.finditer(text)):
+        if not _PART.fullmatch(m["rel"] or ""):
+            text = _blank(text, m)
+    return text
+
+
+def _strictly(whole: str, first: str, today: date) -> _Read | None:
+    """The day and time when every word about them is accounted for."""
+    if _OTHER.search(whole) or (got := _read(first, today)) is None or not _accounted(got.rest):
+        return None
+    if any("§" in part and _ELSEWHERE.search(part) for part in _CLAUSE.split(_ABOUT_IT.sub(" ", got.rest))) or (
+            _SECOND.search(got.rest)):
+        return None
+    said = [p for p in re.split(r"(?<!\b[ap]\.m)[.!?;]+\s+", got.rest) if "§" in p]
+    if said and _PUTS.search(said[0]) and any(_others_time(p, said[0]) for p in said[1:]):
+        return None
+    parts = " ".join(p for p in re.split(r"[.!?;,]+(?=\s|$)", got.rest) if "§" in p)
+    asks = _PUTS.search(parts)  # "I've got a meeting at 3, add it", but not "book a cab, I have a meeting at 3"
+    if asks and re.search(r"\b(i|we)\W?( ?(ve|have|need|want|d like))\b", parts[asks.end():], re.I):
+        return None
+    return got
+
+
+# "Monday in three weeks", "Friday, not this one but the one after": which one is that?
+_FAR_WEEKDAY = re.compile(rf"\b{_DAY}\W+in (an?|the|\d+|{_NUMBERS}|a couple of|a few) weeks?\b|"
+                          r"\bnot (this|the next) (one|coming)\b|\bthe one after\b", re.I)
+_NO_MORE = re.compile(r"^\W*no (more|less|later|earlier|need|longer|rush|hurry|problem)\b", re.I)
+
+
+def _takes_back(text: str) -> bool:
+    """Whether a later remark puts another day, time or length in the place of the first: "No, Saturday"."""
+    said = re.split(r"(?<!\b[ap]\.m)[.!?;]+\s+", text)
+    for n, part in enumerate(said):
+        for i, clause in enumerate([part, *re.split(r",\s+", part)[1:]]):
+            if (n or i) and _TAKES_BACK.search(clause) and not _NO_MORE.search(clause) and re.search(
+                    rf"\d|\b({_NUMBERS}|half|noon|midnight)\b|{_DATE.pattern}", clause, re.I):
+                return True
+        before, bare = " ".join(said[:n]), _COUNTS.sub(" ", part)
+        if any(p.search(bare) and p.search(before) for p in (_DATE, _CLOCK)) and _SAID_OF_IT.fullmatch(
+                _CLOCK.sub(" ", _dates_out(bare))):
+            return True  # "... on Friday at 7. Saturday."
+    return False
+
+
 def asked(texts: list[str], now: datetime, reply: int = 0) -> Wish:
     """The day and time that the user asked for, from the request and what was added since. `reply` is the position of
     the answer to "What time should it start?"."""
     if not texts or max(map(len, texts)) > 800:  # dictation, not a request for one entry
         return Wish()
-    whole, today = " ".join(texts[0].split()), now.date()
-    first = _own_words(whole)
-    if _OTHER.search(whole) or not (_PUTS.search(whole) or _CALENDAR.search(whole)):
+    whole, today = re.sub(r"\b(mrs?|ms|dr|prof)\.(?= )", r"\1", " ".join(texts[0].split()), flags=re.I), now.date()
+    first = _side_lengths_out(_own_words(whole))
+    if not (_PUTS.search(whole) or _CALENDAR.search(whole)) or _ALTERS.search(whole):
         return Wish()
-    if (got := _read(first, today)) is None or not _accounted(got.rest):
+    got = _strictly(whole, first, today)
+    parts = [q for p in _PARTS.split(first) if p for q in _ASIDES.split(p) if q]
+    if _takes_back(whole) or _FAR_WEEKDAY.search(whole):
         return Wish()
-    if any("§" in part and _ELSEWHERE.search(part) for part in _CLAUSE.split(_ABOUT_IT.sub(" ", got.rest))) or (
-            _SECOND.search(got.rest)):
-        return Wish()
-    parts = " ".join(p for p in re.split(r"[.!?;,]+(?=\s|$)", got.rest) if "§" in p)
-    asks = _PUTS.search(parts)  # "I've got a meeting at 3, add it", but not "book a cab, I have a meeting at 3"
-    if asks and re.search(r"\b(i|we)\W?( ?(ve|have|need|want|d like))\b", parts[asks.end():], re.I):
+    # With several sentences it is not enough that every word is known: which one is about the entry?
+    apart = len(parts) > 1 and any(
+        (_DATE.search(p) or _CLOCK.search(p)) and (p != parts[0] or not _PUTS.search(p)) for p in parts)
+    if got is None and _SECOND.search(first) or (got is None or apart) and (
+            _CHANGES.search(_INTO_PLAN.sub("add that", whole)) or (got := _by_parts(first, today, whole)) is None):
         return Wish()
     days, last, start, end, length = got.days, got.last, got.start, got.end, got.length
     all_day, calendar = bool(_ALL_DAY.search(first)), bool(_CALENDAR.search(whole))
@@ -717,9 +1118,12 @@ def asked(texts: list[str], now: datetime, reply: int = 0) -> Wish:
         start = end = frozenset()  # "put the volume at 10"
     whole_day = any(_DAY_LONG.search(p) for i, p in enumerate(_CLAUSE.split(got.rest)) if not i or "§" in p or calendar)
     hourly = calendar and not _PLACES.search(whole) or days and _HOURLY.search(whole)
-    timeless = bool(hourly and first == whole and not (
-        reminder or start or end or all_day or last or whole_day or _CARELESS.search(whole) or _PART.search(whole)
-        or _STAYS.search(whole)))
+    timeless = bool(hourly and len(first) == len(whole) and not (
+        reminder or got.unsure or start or end or all_day or last or whole_day or _CARELESS.search(whole)
+        or _PART.search(whole)
+        or _STAYS.search(whole) or re.search(rf"(\d|\b({_NUMBERS})) ?-?ish\b", whole, re.I)
+        or any(re.search(rf"\d|\b({_NUMBERS})\b", _length(_COUNTS.sub(" ", _dates_out(p)))[1], re.I)
+               for p in parts[1:] if not _PUTS.search(p))))
     counted = bool(_COUNTS.search(first) or _PLACES.search(first))  # so "make it five" may be about the people
     for n, text in enumerate(texts[1:], 1):
         text = " ".join(text.split())
@@ -751,16 +1155,21 @@ def asked(texts: list[str], now: datetime, reply: int = 0) -> Wish:
     travel = bool(_TRAVEL.search(first)) and not calendar and not reminder
     if all_day or travel and not (start and end):
         start = end = frozenset()
+        length = None
     if not end and length and start:
         end = frozenset((t + length) % 1440 for t in start)
         if any(t + length >= 1440 for t in start):
             end = frozenset()
-    return Wish(days, last, start, end, timeless, bool(last), travel, all_day, reminder)
+    return Wish(days, last, start, end, timeless, bool(last), travel, all_day, reminder,
+                None if last or reminder else _between(start, end) or length)
 
 
 def _between(start: frozenset[int], end: frozenset[int]) -> int | None:
     if len(start) == len(end) == 1 and min(end) > min(start):
         return min(end) - min(start)
+    if len(start) == len(end) == 2:  # "half past nine to quarter past ten", in the morning or the evening
+        spans = {b - a for a, b in zip(sorted(start), sorted(end), strict=True)}
+        return spans.pop() if len(spans) == 1 and min(spans) > 0 else None
     return None
 
 
@@ -898,12 +1307,18 @@ _LIKE_DATE, _LIKE_TIME = "(like 2026-05-31)", "(like 14:30)"
 # Only fields whose whole label is made of these words. Others may be for a birthday, a passport or a reminder.
 _PLAIN_LABEL = re.compile(
     r"(\W|\b(start(s|ing)?|begin(s|ning)?|end(s|ing)?|from|to|until|till|finish(es)?|event|appointment|booking|meeting|"
-    r"reservation|entry|collection|collect|shift|session|lesson|class|"
+    r"reservation|entry|visit|viewing|delivery|arrival|travel|collection|collect|shift|session|lesson|class|"
     r"remind(er)?|date|day|time|hour|when|on|at|of|the|your|new|preferred|select|choose|pick|a|"
     r"check[- ]?(in|out)|pick[- ]?up|drop[- ]?off|depart(ure|ing)?|arriv(al|e|ing)|return(ing)?|outbound|"
     r"inbound)\b)*", re.I)
+# "Date (DD/MM/YYYY)", also as an example in the empty field
+_FORMAT = re.compile(r"\b(?:(?P<dmy>d{1,2}(?P<s1>[-/. ])m{1,2}(?P=s1)y{2,4})|"
+                     r"(?P<mdy>m{1,2}(?P<s2>[-/. ])d{1,2}(?P=s2)y{2,4})|"
+                     r"(?P<ymd>y{4}(?P<s3>[-/. ])m{1,2}(?P=s3)d{1,2}))\b", re.I)
 _LENGTH_LABEL = re.compile(r"\W*((play|book|stay|reserve|meeting|event|booking) )?(for|length|duration|"
                            r"how long)\W*", re.I)
+_MINUTES_LABEL = re.compile(r"\W*(length|duration|how long|"
+                            r"how many minutes)( of [\w ]{1,20})?\W*(in )?(min(ute)?s?)?\W*", re.I)
 _STARTS = re.compile(r"\b(start(s|ing)?|from|begin(s|ning)?|check[- ]?in|arriv\w*|depart\w*|outbound|"
                      r"pick[- ]?up)\b", re.I)
 _ENDS = re.compile(r"\b(end(s|ing)?|until|till|finish(es)?|check[- ]?out|return\w*|inbound|drop[- ]?off)\b|"
@@ -946,13 +1361,146 @@ def _read_date(text: str) -> date | None:
         return date.fromisoformat(text.strip())
     except ValueError:
         pass
+    if m := re.fullmatch(r"(\d{1,2})([-/. ])(\d{1,2})\2(\d{4})", text.strip()):  # only when it reads one way
+        a, b, year = int(m[1]), int(m[3]), int(m[4])
+        return _real(year, b, a) if a > 12 or a == b else _real(year, a, b) if b > 12 else None
     m = _DATE.fullmatch(re.sub(rf"^\W*({_DAY}|mon|tue|wed|thu|fri|sat|sun)\W+", "", text.strip(), flags=re.I))
     return min(_day(m, date.today())) if m and (m["y1"] or m["y2"]) and _day(m, date.today()) else None
 
 
+_SPAN_LABEL = re.compile(
+    r"\W*(?:for )?(?:(?P<h>\d{1,2})(?P<dot>[.,]\d{1,2})?(?P<frac> ?(?:½|1/2))? ?(?:hours?|hrs?|"
+    r"h)(?![a-z])\.?(?:,? ?(?:and )?"
+    r"(?P<hm>\d{1,2}) ?(?:minutes?|mins?|m)?\b(?! ?[€$£])\.?)?|(?P<m>\d{1,3}) ?(?:minutes?|mins?|')|"
+    r"(?P<c>\d):(?P<cm>[0-5]\d) ?"
+    r"(?:hours?|hrs?|h)|(?P<words>[a-z½]+(?:[ -][a-z]+){0,6}))"
+    r"(?:\W{0,3}(?:[$£€] ?\d+(?:[.,]\d\d)?|\d+(?:[.,]\d\d)? ?(?:€|euros?|pounds?|dollars?)))?\W*", re.I)
+
+
 def _read_length(text: str) -> int | None:
-    m = _LENGTH.fullmatch(text.strip())
-    return _length(m[0])[0] if m else None
+    """ "1 hour 30 minutes", "90 min", "1h30", "Half an hour", also with a price behind it."""
+    if re.match(r"\s*[-+–]", text) or not (m := _SPAN_LABEL.fullmatch(text.strip())):  # "+15 min" adds to it
+        return None
+    if m["words"]:
+        words = _SPAN.sub(_minutes, m["words"])
+        n = _LENGTH.fullmatch(words)
+        return _length(n[0])[0] if n else None
+    if m["c"]:
+        return int(m["c"]) * 60 + int(m["cm"])
+    if m["m"]:
+        return int(m["m"]) or None
+    part = float("0" + m["dot"].replace(",", ".")) if m["dot"] else 0.5 if m["frac"] else 0
+    return round((int(m["h"]) + part) * 60) + int(m["hm"] or 0) or None
+
+
+# A choice of lengths under one of these is not how long the booking is.
+_OTHER_CHOICE = re.compile(r"\b(remind\w*|alerts?|notif\w*|travel\w*|journey|park\w*|cook\w*|prep\w*|"
+                           r"bak(e|ing)|filter\w*|"
+                           r"hire|equipment|extras?|add[- ]?ons?|buffer|breaks?|pool|distance|warranty|storage|"
+                           r"trial|snooze|"
+                           r"timers?|price|rental|cancel\w*|notice|before|after|video|expires?|"
+                           r"sauna|gap|repeat\w*|delay)\b", re.I)
+
+
+# Every word of the heading has to be known, or it may be about childcare, floodlights or the drive.
+_LENGTH_WORDS = re.compile(
+    r"(\W|\d|\b(please|choose|select|pick|set|your|the|an?|how|much|long|would|do|does|you|want|like|to|play|"
+    r"stay|book|for|"
+    r"is|will|be|it|need|needed|preferred|desired|of|in|our|we|should|this|us|time|hours?|minutes?|mins?|required|one|"
+    r"option|duration|length|sessions?|lessons?|appointments?|visits?|treatments?|class(es)?|bookings?|reservations?|"
+    r"courts?|rooms?|meetings?|events?|slots?|massages?|haircuts?|tours?|games?|rehearsals?|studios?|calls?|"
+    r"consultations?|hire|run|take)\b)+", re.I)
+_TITLE = re.compile(_LENGTH_WORDS.pattern[:-1].replace(
+    "(please", "(new|details|info|about|when|date|and|add|create|edit|make|request|or|with|on|at|please", 1)
+    + "*", re.I)
+_SAYS_LENGTH = re.compile(r"\b(duration|length|how (much )?(long|time)|for\W*$|hours?|minutes)\b|\bfor\W*$|"
+                          r"\b(book|lesson|appointment|visit|treatment|class|court|room|booking|reservation) time\b|"
+                          r"^\W*(\w+ )?(sessions?|lessons?|appointments?|visits?|treatments?|class(es)?)\W*$", re.I)
+
+
+def _about_length(heading: list[tuple[str, str]]) -> bool:
+    """Whether the texts above a choice say that it is how long the booking is, and none that it is something else."""
+    title = next((text for role, text in reversed(heading) if role == "heading"), "")
+    if any(_OTHER_CHOICE.search(text) for _, text in heading) or not _TITLE.fullmatch(title):
+        return False
+    for _, text in reversed(heading):  # the nearest one that says anything
+        if not _LENGTH_WORDS.fullmatch(text) or _OTHER_CHOICE.search(text):
+            return False
+        if _SAYS_LENGTH.search(text):
+            return True
+    return False
+
+
+def _lengths(obs: Observation) -> list[tuple[Element, int]]:
+    """The buttons of the one choice such as "30 min", "45 min", "1 hour" that says how long the booking is."""
+    groups: list[tuple[bool, list[tuple[Element, int]]]] = []
+    heading, last, spoilt = [], None, False
+    for e in obs.elements:
+        n = _read_length(e.label) if e.role in ("radio", "button", "tab", "option") else None
+        if n:
+            if last is None or last.role != e.role:
+                groups.append((_about_length([*heading, ("text", e.group)] if e.group else heading), []))
+                if spoilt:
+                    groups[-1][1].append((e, 0))
+            groups[-1][1].append((e, n))
+            last, heading = e, []
+        elif not e.interactive:
+            if _read_length(e.label) is None and re.search(r"[a-z]{3}", e.label, re.I):  # not a price
+                heading, last, spoilt = [*heading, (e.role, e.label)], None, False
+        elif last is not None and last.role == e.role == "radio" and not re.search(r"other|custom", e.label, re.I):
+            groups[-1][1].append((e, 0))  # "No parking"
+        else:
+            if re.search(r"\b(duration|length)\b", e.label, re.I) and _LENGTH.search(f"{e.label} {e.value}"):
+                return []  # it is said there already
+            spoilt = e.role == "radio"
+            heading, last = heading if spoilt else [], None
+    if len(groups) != 1 or not groups[0][0] or len(groups[0][1]) < 2:  # another one may be for another service
+        return []
+    found = groups[0][1]
+    return found if all(n for _, n in found) and len({n for _, n in found}) == len(found) else []
+
+
+def _choices(wish: Wish, obs: Observation) -> list[tuple[Element, int]]:
+    """The same, when the user said how long and no field of the form says it already."""
+    if not wish.length or not (found := _lengths(obs)):
+        return []
+    return [] if {("length", ""), ("time", "end")} & set(fields(obs)) else found
+
+
+def _right_length(wish: Wish, obs: Observation, used: set[str] = frozenset()) -> Element | None:
+    """The button for the length that was asked for, unless it is chosen already."""
+    fit = next((e for e, n in _choices(wish, obs) if n == wish.length and e.enabled), None)
+    if fit is None or fit.role != "radio" and fit.chosen is None and fit.label in used:
+        return None
+    return None if fit.chosen or fit.value.lower() in ("checked", "selected", "on") else fit
+
+
+def _format(e: Element) -> re.Match | None:
+    if not e.editable or e.role != "textfield" or _LIKE_DATE in e.label:  # a date field of the browser takes 2026-05-31
+        return None
+    for text in (e.label, e.hint):  # not "DD/MM/YYYY HH:MM" or "DD/MM/YYYY - DD/MM/YYYY"
+        if found := list(_FORMAT.finditer(text)):
+            return found[0] if len(found) == 1 and not re.search(r"\bh{1,2}\b|\btime\b", text, re.I) else None
+    return None
+
+
+def _read_as(form: re.Match, text: str) -> date | None:
+    text = re.sub(r"\s*([-/.])\s*", r"\1", text.strip()).rstrip(".")
+    if m := re.fullmatch(r"(\d{4})[-/. ](\d{1,2})[-/. ](\d{1,2})", text):
+        return _real(*map(int, m.groups()))
+    if not (m := re.fullmatch(r"(\d{1,4})\W(\d{1,2})\W(\d{1,4})", text)):
+        return _read_date(text)
+    a, b, c = (int(x) for x in m.groups())
+    day, month, year = (a, b, c) if form["dmy"] else (b, a, c) if form["mdy"] else (c, b, a)
+    return _real(year + 2000 * (year < 100), month, day) if year else None
+
+
+def _write_as(form: re.Match, d: date) -> str:
+    between = form["s1"] or form["s2"] or form["s3"]
+    year = f"{d:%Y}" if len(re.findall("y", form[0], re.I)) == 4 else f"{d:%y}"
+    day, month = (f"{n:02}" if x * 2 in form[0].lower() else str(n) for x, n in (("d", d.day), ("m", d.month)))
+    order = (day, month, year) if form["dmy"] else (month, day, year) if form["mdy"] else (year, month, day)
+    return between.join(order)
 
 
 _LIMITS = {"day": (1, 31), "month": (1, 12), "year": (2000, 2100), "hour": (0, 23), "minute": (0, 59), "half": (0, 1)}
@@ -968,7 +1516,8 @@ def _read_part(kind: str, text: str) -> int | None:
     return int(text) if text.isdigit() and low <= int(text) <= high else None
 
 
-def _field(e: Element) -> Field | None:
+def _field(e: Element, beside: str = "") -> Field | None:
+    """What the field is for. `beside` is the text in front of it, for a field that has no name of its own."""
     if not (e.editable or e.role in ("dropdown", "popup")):
         return None
     value, options = _now(e)
@@ -977,13 +1526,20 @@ def _field(e: Element) -> Field | None:
         if sum(_read_part(kind, o) is not None for o in [value, *options]) > 1 or _read_part(kind, value) is not None:
             a, b = bool(_STARTS.search(e.label)), bool(_ENDS.search(e.label))
             return None if a and b else Field(e, kind, "start" if a else "end" if b else "")
-    label = e.label.replace(_LIKE_DATE, "").replace(_LIKE_TIME, "")
+    form = _format(e)
+    label = _FORMAT.sub("", e.label.replace(_LIKE_DATE, "").replace(_LIKE_TIME, ""))
     label = re.sub(r"^\W*\d{1,2}[.)]\s+", "", label).strip()  # "4. Until"
-    if e.role in ("dropdown", "popup") and _LENGTH_LABEL.fullmatch(label) and _read_length(value) is not None:
+    if e.role in ("dropdown", "popup") and _LENGTH_LABEL.fullmatch(label) and (
+            _read_length(value) is not None or sum(_read_length(o) is not None for o in options) > 1):
         return Field(e, "length", "")
+    if e.role == "textfield" and _MINUTES_LABEL.fullmatch(label) and not _OTHER_CHOICE.search(label) and (
+            re.search(r"\bmin", label, re.I) or re.search(r"[a-z]", value, re.I) and _read_length(value)):
+        return Field(e, "length", "")
+    if form and not re.search(r"\w", label):  # nothing but "DD/MM/YYYY"
+        label = beside
     if not label or not _PLAIN_LABEL.fullmatch(label):
         return None
-    if _LIKE_DATE in e.label or _read_date(value) or not value and re.search(r"\bdate\b", label, re.I):
+    if form or _LIKE_DATE in e.label or _read_date(value) or not value and re.search(r"\bdate\b", label, re.I):
         kind = "date"
     elif _LIKE_TIME in e.label or _read_time(value) is not None:
         kind = "time"
@@ -993,19 +1549,41 @@ def _field(e: Element) -> Field | None:
     return None if a and b else Field(e, kind, "start" if a else "end" if b else "")
 
 
+# These are not the day of the booking.
+_OTHER_DATE = re.compile(r"\b(birth\w*|born|dob|expir\w*|card|payment|issued?|insur\w*|policy|symptoms?|"
+                         r"passport|licen[cs]e|"
+                         r"did|was|were|have you|last|since|previous\w*|graduat\w*|joined|hired)\b", re.I)
+
+
 def fields(obs: Observation) -> dict[tuple[str, str], Field]:
     """The date and time fields of the one form on screen. Two of the same sort cannot be told apart."""
     found: dict[tuple[str, str], Field] = {}
     twice = set()
     stay = any(re.search(r"\barriv", e.label, re.I) and _field(e) for e in obs.elements)
+    beside, signed, title, owner = "", False, "", ""
     for e in obs.elements:
-        if e.enabled and (f := _field(e)):
+        title = e.label if e.role == "heading" else title
+        if e.role == "text" and not re.search(r"[a-z]", e.label, re.I):
+            continue  # the star of a required field
+        before, beside = beside, e.label if e.role == "text" else ""
+        signs, signed = signed, bool(re.search(r"\b(sign(ed|ature)?|consent|declar\w+)\b", e.label, re.I))
+        if signs and re.fullmatch(r"\W*date\W*", e.label, re.I):
+            signed = e.role == "text"
+            continue  # the day of signing
+        if e.enabled and (f := _field(e, before)):
+            split = f.kind in _LIMITS  # the text in front of the first of them is about all of them
+            owner = (before or owner) if split else ""
+            about = f"{title} | {owner if split else before} | {e.label}"
+            if (split or f.kind == "date") and _OTHER_DATE.search(about):
+                continue
             if stay and re.search(r"\bdepart", e.label, re.I):
                 f = Field(e, f.kind, "end")
             key = f.kind, f.side
             twice |= {key} & set(found)
             found[key] = f
     found = {k: f for k, f in found.items() if k not in twice}
+    if any(kind == "date" for kind, _ in found):  # so the lists are for another one
+        found = {k: f for k, f in found.items() if k[0] not in ("day", "month", "year")}
     for side in ("start", "end", ""):  # "Hours" and "Minutes" beside a time say how long
         hour, minute = found.get(("hour", side)), found.get(("minute", side))
         long = hour and max((_read_part("hour", o) or 0 for o in _now(hour.e)[1]), default=0) < 10
@@ -1026,6 +1604,10 @@ def _wanted(wish: Wish, f: Field, form: dict) -> frozenset:
     if re.search(r"\bremind", f.e.label, re.I) and not wish.reminder or re.search(
             r"\b(pick|drop)[- ]?(up|off)", f.e.label, re.I) and not wish.travel:
         return frozenset()  # the dog is dropped off first, a car is picked up first
+    if f.kind == "date" and _format(f.e) and (
+            re.search(r"\bevent\b", f.e.label, re.I) or re.search(
+                r"\b(depart|travel|outbound|return|inbound)", f.e.label, re.I) and not wish.travel):
+        return frozenset()  # a cake tasting before the event, a clinic visit before the journey
     if f.kind == "date":
         if f.side == "end":
             return wish.last or (wish.days if _between(wish.start, wish.end) and not wish.travel else frozenset())
@@ -1047,18 +1629,25 @@ def _wanted(wish: Wish, f: Field, form: dict) -> frozenset:
                 (_read_part("hour", o) or 0) > 12 or o in ("0", "00") for o in _now(f.e)[1]):
             return frozenset({min(times) // (720 if f.kind == "half" else 60)}) if len(times) == 1 else frozenset()
         return frozenset(t % 60 for t in times) if f.kind == "minute" else frozenset()
-    n = _between(wish.start, wish.end)
-    return frozenset({n}) if n and ("time", "end") not in form else frozenset()
+    return frozenset({wish.length}) if wish.length and ("time", "end") not in form else frozenset()
 
 
 def _reading(f: Field, value: str):
     if f.kind in _LIMITS:
         return _read_part(f.kind, value)
+    if f.kind == "date" and (form := _format(f.e)):
+        return _read_as(form, value)
+    if f.kind == "length" and f.e.role == "textfield" and value.strip().isdigit():
+        return int(value)
     return {"date": _read_date, "time": _read_time, "length": _read_length}[f.kind](value)
 
 
 def _fits(f: Field, value: str, want: frozenset) -> bool:
     t = _reading(f, value)
+    if f.kind == "date" and t is None and f.e.role == "textfield" and not _format(f.e) and (
+            m := re.fullmatch(r"(\d{1,2})\W(\d{1,2})\W(\d{4})", value.strip())):  # nobody knows which one is the month
+        return any((d.day, d.month, d.year) in ((int(m[1]), int(m[2]), int(m[3])), (int(m[2]), int(m[1]), int(m[3])))
+                   for d in want)
     if f.kind == "time" and t is not None and 60 <= t < 780 and _LIKE_TIME not in f.e.label and not re.search(
             r"[ap]\.?m", value, re.I) and all(60 <= (_read_time(o) or 60 * (o != "00:00")) < 780 for o in _now(f.e)[1]):
         return bool({t, (t + 720) % 1440} & want)  # a twelve-hour clock that does not say which half
@@ -1086,9 +1675,13 @@ def _text(f: Field, want: frozenset) -> str | None:
         return None
     if f.kind == "date":
         d = min(want)
+        if form := _format(f.e):
+            return _write_as(form, d)
         if _LIKE_DATE in f.e.label or re.fullmatch(r"\d{4}-\d\d-\d\d", value):
             return d.isoformat()
         return f"{d:%b} {d.day}, {d.year}" if re.fullmatch(r"[A-Z][a-z]{2} \d{1,2}, \d{4}", value) else None
+    if f.kind == "length" and f.e.role == "textfield" and (value.isdigit() or re.search(r"\bmin", f.e.label, re.I)):
+        return str(min(want))
     if f.kind != "time":
         return None
     t = min(want)
@@ -1112,6 +1705,8 @@ def corrected(wish: Wish, step: dict, e: Element | None, obs: Observation) -> di
     form = fields(obs)
     f = next((f for f in form.values() if f.e is e), None)
     if f is None or not (want := _wanted(wish, f, form)) or _fits(f, step.get("text", ""), want):
+        return step
+    if f.kind == "date" and len(re.findall(r"\d+[-/.]\d+[-/.]\d+", step.get("text", ""))) > 1:  # in one field
         return step
     text = _text(f, want)
     return step if text is None else {**step, "text": text}
@@ -1201,7 +1796,9 @@ def _bad(wish: Wish, obs: Observation) -> tuple[Field, frozenset] | None:
             if not (want or back or wish.travel) and len(wish.days) == 1 and (
                     d := _read_date(value)) and d < min(wish.days):
                 want = wish.days
-        if want and not (value and _reading(f, value) is None) and not _fits(f, value, want) and _offered(f, want):
+        unread = value and _reading(f, value) is None and not (_format(f.e) and re.fullmatch(r"[\d\W]+", value)
+                                                                 and len(re.findall(r"\d", value)) < 9)
+        if want and not unread and not _fits(f, value, want) and _offered(f, want):
             return f, want
     return None
 
@@ -1221,15 +1818,61 @@ def wrong(wish: Wish, obs: Observation) -> str | None:
             f"Fill in {fill} there first")
 
 
-def repair(wish: Wish, step: dict, e: Element | None, obs: Observation) -> tuple[Element, str] | None:
-    """The field that is wrong when this step would save or go on, and what belongs in it, if that is known."""
-    bad = _bad(wish, obs) if wish and moves_on(step, e, obs) else None
+def reset(wish: Wish, before: Observation, after: Observation, at: Element) -> bool:
+    """Whether filling in `at` also changed another choice, such as the court when the day is another one, or whether
+    the page has something new to say, such as "This time is already booked"."""
+    def values(o: Observation) -> dict[tuple[str, str], tuple]:
+        form = fields(o)  # what is known about these is looked after
+        ours = {id(f.e) for f in form.values() if _wanted(wish, f, form)} | {id(e) for e, _ in _choices(wish, o)}
+        return {(e.role, e.label): (_now(e)[0], e.chosen) for e in o.elements
+                if e.interactive and id(e) not in ours and (e.role, e.label) != (at.role, at.label)}
+
+    def says(o: Observation) -> set[str]:
+        return {left for e in o.elements if not e.interactive
+                if re.search(r"[a-z]{2}", left := _CLOCK.sub(" ", _dates_out(e.label)), re.I)}
+
+    if says(after) - says(before):
+        return True
+    old, new = values(before), values(after)
+    return any(new.get(k, v) != v for k, v in old.items() if v[0] or v[1])
+
+
+def backwards(wish: Wish, obs: Observation) -> bool:
+    """Whether the form ends before it starts, and nobody said when it should end. So look at it again."""
+    form = fields(obs)
+    for kind, read in (("date", _day_in), ("time", lambda f: _read_time(_now(f.e)[0]))):
+        a, b = form.get((kind, "start")) or form.get((kind, "")), form.get((kind, "end"))
+        if a and b and not _wanted(wish, b, form) and (x := read(a)) and (y := read(b)) and (
+                y < x or y == x and (kind == "time" or not any(k == "time" for k, _ in form))):
+            return True
+    return False
+
+
+def _day_in(f: Field) -> date | None:
+    form, value = _format(f.e), _now(f.e)[0]
+    return _read_as(form, value) if form else _read_date(value)
+
+
+def repair(wish: Wish, step: dict, e: Element | None, obs: Observation, used: set[str] = frozenset(),
+           ) -> tuple[Element, str | None] | None:
+    """The field that is wrong when this step would save or go on, and what belongs in it, if that is known. Without a
+    text it is a button to press."""
+    if not wish or not moves_on(step, e, obs):
+        return None
+    if right := _right_length(wish, obs, used):
+        return right, None
+    bad = _bad(wish, obs)
     text = _text(*bad) if bad else None
     return (bad[0].e, text) if text else None
 
 
 def misses(wish: Wish, e: Element | None, obs: Observation, used: set[str] = frozenset()) -> str | None:
-    """Why this button is the wrong one: it is for another day or time."""
+    """Why this button is the wrong one: it is for another day, time or length."""
+    if wish.length and e is not None:
+        offers = _choices(wish, obs)
+        right = next((o for o, n in offers if n == wish.length and o.enabled), None)
+        if right and right is not e and any(o is e for o, _ in offers):
+            return f'that is not the length the user asked for. Press "{right.label}" instead'
     if right := _right_slot(wish, e, obs, used):
         if right.label in used:
             return f'"{right.label}" is the time the user asked for, and it was pressed already. Go on from there'
@@ -1247,7 +1890,17 @@ def objection(wish: Wish, step: dict, e: Element | None, obs: Observation, used:
         return None
     if step["do"] in ("click", "double_click") and (problem := misses(wish, e, obs, used)):
         return problem
-    return wrong(wish, obs) if moves_on(step, e, obs) else None
+    if not moves_on(step, e, obs):
+        return None
+    if right := _right_length(wish, obs, used):
+        return f'the user asked for {_long(wish.length)}, and that is not chosen yet. Press "{right.label}" first'
+    return wrong(wish, obs)
+
+
+def _long(n: int) -> str:
+    hours, minutes = divmod(n, 60)
+    said = [f"{hours} hour{'s' * (hours > 1)}"] * bool(hours) + [f"{minutes} minutes"] * bool(minutes)
+    return " ".join(said)
 
 
 _SHOWN = re.compile(rf"\W*({_MONTH}) (20\d\d)\W*", re.I)
@@ -1277,6 +1930,8 @@ def helps(wish: Wish, step: dict, e: Element | None, obs: Observation) -> bool:
         return False
     if step["do"] in ("click", "double_click"):
         slot = _slot(e.label)
+        if _right_length(wish, obs) is e:
+            return True
         if _to_month(wish, e, obs) or _label_day(e) in wish.days and e.role in ("button", "gridcell", "radio"):
             return True
         return bool(slot and wish.start and slot[1] in wish.start and any(

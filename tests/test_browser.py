@@ -28,6 +28,12 @@ PAGES = {
     "/plain": "".join(f"<p><button>Line {i}</button></p>" for i in range(100)),
     "/wrap": "<p style='width:310px;font:16px Helvetica'>Some words that come before it, see the "
              "<a href='#there'>full quarterly report</a> which has all the rest of the text in it.</p>",
+    "/form": "<label for=d>Date</label><input id=d placeholder='DD/MM/YYYY'>"
+             "<button aria-pressed=true>1 hour</button><button aria-pressed=false>2 hours</button><button>Save</button>",
+    "/groups": "<div role=radiogroup aria-label=Reminder><label><input type=radio>1 hour</label></div>"
+               "<fieldset><legend>Length</legend><label><input type=radio>2 hours</label></fieldset><button>Save</button>",
+    "/loose": "<label>Date of birth</label><input placeholder='DD/MM/YYYY'><label for=n>Name</label><input id=n>"
+              "<label><b>I agree</b><input type=checkbox></label><label>Remind me</label><button>1 hour</button>",
     "/popup": "<button onclick=\"window.open('/wrap'); alert('allow popups')\">Go</button>",
 }
 
@@ -119,3 +125,21 @@ def test_recovers_after_the_last_tab_is_closed(chrome, site):
     chrome.observe()
     chrome.open_url("data:text/html," + quote("<button>Back</button>"))
     assert find(chrome.observe(), "Back")
+
+
+def test_the_example_in_a_field_and_the_pressed_button_are_known(chrome, site):
+    chrome.open_url(site + "/form")
+    obs = chrome.observe()
+    assert find(obs, "Date").hint == "DD/MM/YYYY"
+    assert [find(obs, n).chosen for n in ("1 hour", "2 hours", "Save")] == [True, False, None]
+
+
+def test_a_label_without_a_control_is_text(chrome, site):
+    chrome.open_url(site + "/loose")
+    assert [e.label for e in chrome.observe().elements if e.role == "text"] == ["Date of birth", "Remind me"]
+
+
+def test_the_name_of_a_group_is_passed_on(chrome, site):
+    chrome.open_url(site + "/groups")
+    assert {e.label: e.group for e in chrome.observe().elements if e.interactive} == {
+        "1 hour": "Reminder", "2 hours": "Length", "Save": ""}

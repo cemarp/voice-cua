@@ -531,7 +531,7 @@ def _status(kind: Kind, text: str, alone: bool = True) -> bool:
 
 
 def _facts(o: Observation) -> list[tuple]:
-    return [(e.role, e.label, e.value) for e in o.elements]
+    return [(e.role, e.label, e.value, e.chosen) for e in o.elements]
 
 
 def _differs(before: Observation, after: Observation) -> bool:
@@ -708,6 +708,15 @@ def none_left(texts: list[str], report: str) -> bool:
     """Whether the report answers "can we get a table" with a no. A command to book still has to be carried out."""
     return "buy" not in owed(texts, needs=False) and bool(_NONE_LEFT.search(report)) and not (
         _WENT_ON.search(report) or says_booked(" ".join(texts), report))
+
+
+_NOTHING_FREE = _re(r"\b(no|not any|n.t any) ([\w-]+ ){0,3}(courts?|lanes?|spots?|spaces?|appointments?|openings?|"
+                    r"availability)\b.{0,12}\b(left|free|available|open)\b")
+
+
+def not_possible(report: str) -> bool:
+    """Whether the report says that it could not be done because nothing is free."""
+    return any(p.search(report) for p in (_NONE_LEFT, _NOTHING_FREE, plans.CLASH)) and not _WENT_ON.search(report)
 
 
 def says_booked(request: str, report: str) -> bool:

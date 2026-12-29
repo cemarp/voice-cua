@@ -1,0 +1,25 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>My revision plan</title><style>
+body{margin:0;font:16px system-ui,sans-serif;background:#f4f2ff;color:#221d4a;padding:24px 36px}h1{margin:0 0 14px}.cols{display:grid;grid-template-columns:1fr 1fr;gap:30px}.pane{background:#fff;padding:20px;border-top:5px solid #6a5ae0}.row{margin:14px 0}.row label{margin-right:8px}input[type=date],input[type=time],select{font:inherit;padding:6px}.pills label{display:inline-block;border:1px solid #6a5ae0;border-radius:18px;padding:6px 13px;margin:4px 4px 0 0}#save{background:#6a5ae0;color:#fff;border:0;padding:11px 22px;font:inherit;cursor:pointer}#err{color:#c01048}#ok{color:#11703f}td{padding:7px;border-bottom:1px solid #ddd}
+</style></head><body>
+<h1>My revision plan</h1><div class="cols"><div class="pane"><h2>Coming up</h2><table><tbody id="list"></tbody></table></div><div class="pane"><h2>New session</h2><div class="row"><label for="sub">Subject</label><select id="sub"><option value="">Choose</option><option>Biology</option><option>Chemistry</option><option>French</option><option>History</option><option>Maths</option></select></div>
+<div class="row"><label for="d">Day</label><input type="date" id="d"></div><div class="row"><label for="t">Begin at</label><input type="time" id="t"></div><div class="row pills" role="radiogroup" aria-label="Session length"><div>Session length</div><label><input type="radio" name="l" value="25" checked> 25m</label><label><input type="radio" name="l" value="50"> 50m</label><label><input type="radio" name="l" value="75"> 1h 15m</label><label><input type="radio" name="l" value="120"> 2h</label></div>
+<p id="err" role="alert"></p><button id="save">Save session</button><p id="ok" role="status"></p></div></div>
+<script>
+var $=function(i){return document.getElementById(i)},pad=function(n){return (n<10?'0':'')+ +n};
+function key(y,m,d){var x=new Date(y,m-1,d);return x.getFullYear()==y&&x.getMonth()==m-1&&x.getDate()==d?y+'-'+pad(m)+'-'+pad(d):null}
+function inDays(n){var x=new Date();x=new Date(x.getFullYear(),x.getMonth(),x.getDate()+n);return key(x.getFullYear(),x.getMonth()+1,x.getDate())}
+function words(k,loc){var p=k.split('-');return new Date(p[0],p[1]-1,p[2]).toLocaleDateString(loc||'en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}
+function clock(t){var h=+t.slice(0,2);return (h%12||12)+t.slice(2)+(h<12?' AM':' PM')}
+function mins(t){return t.slice(0,2)*60+ +t.slice(3)}
+function hm(m){return pad(Math.floor(m/60))+':'+pad(m%60)}
+function state(d,s,e){window.whenState={date:d||null,start:s||null,end:e||null}}
+var last=null;
+
+var sessions=[{subject:'History',date:inDays(1),start:'17:00',end:'17:50'},{subject:'Maths',date:inDays(2),start:'11:00',end:'11:25'}],seedSessions=JSON.stringify(sessions);
+function n(){return +document.querySelector('[name=l]:checked').value}function a(){return $('t').value||null}function z(){return a()&&hm(mins(a())+n())}
+function sync(){state($('d').value,a(),z())}$('d').oninput=$('d').onchange=$('t').oninput=$('t').onchange=sync;document.querySelectorAll('[name=l]').forEach(function(r){r.onchange=sync});
+function draw(){$('list').innerHTML='';sessions.forEach(function(k){var r=$('list').insertRow(),b=document.createElement('button');[k.subject,words(k.date),k.start+' to '+k.end].forEach(function(v){r.insertCell().textContent=v});b.textContent='Remove';b.setAttribute('aria-label','Remove '+k.subject);b.onclick=function(){sessions.splice(sessions.indexOf(k),1);$('ok').textContent='Removed.';draw()};r.insertCell().append(b)})}
+$('save').onclick=function(){var v=$('sub').value,d=$('d').value,s=a(),e=z(),x=!v?'Choose a subject.':!d?'Choose a day.':!s?'Say when it begins.':mins(s)+n()>=1440?'It has to end before midnight.':'';$('err').textContent=x;$('ok').textContent='';if(x)return;
+sessions.push({subject:v,date:d,start:s,end:e});$('sub').value=$('d').value=$('t').value='';document.querySelector('[name=l]').checked=true;state(d,s,e);draw();$('ok').textContent='Saved: '+v+' on '+words(d)+', '+s+' to '+e+'.'};
+sync();draw();
+</script></body></html>

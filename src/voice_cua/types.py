@@ -28,6 +28,9 @@ class Element:
     pressable: bool = False
     editable: bool = False
     secure: bool = False
+    hint: str = ""  # the example in an empty field; only for the rules, the model does not see it
+    chosen: bool | None = None  # whether a button is the pressed one of several, if the app says so
+    group: str = ""  # the name of the group it is in; only for the rules
 
     @property
     def interactive(self) -> bool:
@@ -64,7 +67,8 @@ class Observation:
             self.url,
             self.more_above,
             self.more_below,
-            tuple((e.role, e.label, e.value, e.focused, round(e.frame[0]), round(e.frame[1])) for e in self.elements),
+            tuple((e.role, e.label, e.value, e.focused, e.chosen, round(e.frame[0]), round(e.frame[1]))
+                  for e in self.elements),
         )
 
     @property

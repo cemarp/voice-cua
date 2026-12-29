@@ -1859,3 +1859,122 @@ def test_a_form_that_stays_after_saving_is_not_filled_in_again(make, monkeypatch
     t.press = press
     task = a.submit("put gym in tomorrow at 3 pm")
     assert task.finished.wait(5) and t.booked == [("2026-12-28", "15:00")] and task.outcome == "done", task.history
+
+
+def test_the_button_that_had_to_wait_is_pressed_after_the_correction(make, monkeypatch):
+    t, a = planning(make, monkeypatch, fill(1, "Swim"), fill(3, "16:15"), click(4), SAVED)
+    task = a.submit("put swim in tomorrow at 4:15 pm")
+    assert task.finished.wait(5) and t.saved == [("2026-12-28", "16:15")] and task.outcome == "done", task.history
+
+
+def test_done_is_refused_while_the_held_button_was_not_pressed(make, monkeypatch):
+    t, a = planning(make, monkeypatch, fill(1, "Swim"), fill(3, "16:15"), click(4), SAVED, fill(2, "2026-12-28"), SAVED,
+                    click(4), SAVED)
+    monkeypatch.setattr("voice_cua.whens.repair", lambda *args: None)  # the right text is not known
+    task = a.submit("put swim in tomorrow at 4:15 pm")
+    assert task.finished.wait(5) and task.outcome == "done", task.history
+    assert t.saved == [("2026-12-28", "16:15")] and any("had to wait" in h for h in task.history)
+
+
+def test_the_corrected_form_is_not_saved_when_the_user_said_not_to(make, monkeypatch):
+    for request, model in (("put swim in tomorrow at 4:15 pm but don't save it", {}),
+                           ("put swim in tomorrow at 4:15 pm, but let me check it first", {"uncalled": lambda s: "Save" in s})):
+        t, a = planning(make, monkeypatch, fill(1, "Swim"), fill(3, "16:15"), click(4),
+                        *[{"left": "nothing", "done": "The form is filled in and left open."}] * 5)
+        for name, value in model.items():
+            setattr(a.model, name, value)
+        task = a.submit(request)
+        assert task.finished.wait(5) and t.saved == [], task.history
+
+
+def test_an_interrupted_save_is_not_demanded_again(make, monkeypatch):
+    t, a = planning(make, monkeypatch, fill(1, "Swim"), fill(3, "16:15"), click(4), SAVED, click(4), SAVED)
+    press = t.press
+
+    def interrupted(obs, e):
+        press(obs, e)
+        if e.label == "Save" and len(t.saved) == 1:
+            a.submit("thanks")
+    t.press = interrupted
+    task = a.submit("put swim in tomorrow at 4:15 pm")
+    assert task.finished.wait(5) and len(t.saved) == 1, task.history
+
+
+def test_enter_on_a_wrong_form_corrects_it_first(make, monkeypatch):
+    t, a = planning(make, monkeypatch, fill(1, "Swim"), fill(3, "16:15"),
+                    {"left": "save", "steps": [{"do": "key", "text": "return"}]}, click(4), SAVED)
+    task = a.submit("put swim in tomorrow at 4:15 pm")
+    assert task.finished.wait(5) and t.saved == [("2026-12-28", "16:15")] and task.outcome == "done", task.history
+
+
+def test_the_form_is_looked_at_again_when_a_correction_changed_another_choice(make, monkeypatch):
+    t, a = planning(make, monkeypatch, fill(1, "Swim"), fill(3, "16:15"), click(4), fill(1, "Swim lesson"), click(4), SAVED)
+    set_text, press, titles = t.set_text, t.press, []
+
+    def and_the_title(obs, e, text):
+        set_text(obs, e, text)
+        if e.label == t.DAY:
+            t.values["What"] = "New entry"
+
+    def noted(obs, e):
+        titles.append(t.values["What"])
+        press(obs, e)
+    t.set_text, t.press = and_the_title, noted
+    task = a.submit("put swim in tomorrow at 4:15 pm")
+    assert task.finished.wait(5) and titles == ["Swim lesson"], task.history
+
+
+def test_saving_is_not_demanded_when_the_user_wants_to_see_it_first(make, monkeypatch):
+    t, a = planning(make, monkeypatch, fill(1, "Swim"), fill(3, "16:15"), click(4),
+                    *[{"left": "nothing", "done": "The form is filled in and left open."}] * 5)
+    a.model.uncalled = lambda s: "Save" in s
+    task = a.submit("put swim in tomorrow at 4:15 pm and show it to me before saving")
+    assert task.finished.wait(5) and t.saved == [] and task.outcome == "done", task.history
+    assert "not saved" in task.result or "did not press" in task.result
+
+
+OPEN = {"left": "nothing", "done": "The form is filled in and left open."}
+
+
+def resetting(t, label, value):
+    """Another day changes this field too."""
+    set_text = t.set_text
+
+    def both(obs, e, text):
+        set_text(obs, e, text)
+        if e.label == t.DAY:
+            t.values[label] = value
+    t.set_text = both
+
+
+def test_a_held_save_is_not_demanded_when_the_user_does_not_want_it(make, monkeypatch):
+    t, a = planning(make, monkeypatch, fill(1, "Swim"), fill(3, "16:15"), click(4), fill(1, "Swim"), OPEN, OPEN, OPEN)
+    resetting(t, "What", "New entry")
+    task = a.submit("put swim in tomorrow at 4:15 pm, don't save it")
+    assert task.finished.wait(5) and t.saved == [] and task.outcome == "done", task.history
+    assert not any("had to wait" in h for h in task.history)
+
+
+@pytest.mark.parametrize("notice", ["This time is already booked. You will be added to the waiting list."])
+def test_what_the_page_says_about_the_new_day_is_read_first(make, monkeypatch, notice):
+    none = {"left": "nothing", "done": "There are no courts left tomorrow at 4:15 pm."}
+    t, a = planning(make, monkeypatch, fill(1, "Tennis"), fill(3, "16:15"), click(4), none, none, none, none)
+    observe = t.observe
+
+    def told():
+        obs = observe()
+        if t.values.get(t.DAY) == "2026-12-28" and not t.saved:
+            obs.elements.append(Element(50, "text", notice))
+        return obs
+    t.observe = told
+    task = a.submit("put tennis in tomorrow at 4:15 pm")
+    assert task.finished.wait(5) and t.saved == [], task.history
+    assert not any("had to wait" in h for h in task.history)
+
+
+def test_a_held_save_is_not_forgotten_after_another_button(make, monkeypatch):
+    t, a = planning(make, monkeypatch, fill(1, "Swim"), fill(3, "16:15"), click(4),
+                    {"left": "x", "steps": [{"do": "key", "text": "escape"}]}, SAVED, click(4), SAVED)
+    resetting(t, "What", "Swim lesson")
+    task = a.submit("put swim in tomorrow at 4:15 pm")
+    assert task.finished.wait(5) and t.saved == [("2026-12-28", "16:15")] and task.outcome == "done", task.history

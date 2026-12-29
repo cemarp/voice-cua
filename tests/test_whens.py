@@ -75,42 +75,25 @@ def test_unclear_words_give_no_opinion(text):
 
 
 # Each of these once put a wrong day or time in a form.
-LEFTOVERS = """add gym tomorrow at 7 10 pm|add gym tomorrow at 6 05 pm|add gym tomorrow at seven eleven pm
-add gym tomorrow at six twenty eight in the evening|add gym tomorrow at a quarter to midnight
-add gym tomorrow at five minutes to midnight|add gym tomorrow at seven minutes to five pm
-add class tomorrow at 5 pm for 1.5 hours|add class tomorrow at 5 pm for 2 1/2 hours
-add class tomorrow at 5 pm for an hour and a quarter|add class tomorrow at 5 pm for three quarters of an hour
-add drinks tonight at twelve|add party tomorrow night from 9 to 2|put drinks in tomorrow evening from 8 to 12
-add party tomorrow at 8 until 1 in the morning|add brunch on Friday from 10 to 12 in the morning
-add lunch Monday after next at 2 pm
+LEFTOVERS = """add lunch Monday after next at 2 pm
 add lunch on the third Thursday at 2 pm|add yoga in March on the 5th at 6 pm
 I met Tom on Wednesday at 3 pm add it to my calendar
 we saw the doctor on the 20th at 3 pm add it to my calendar|I went to the gym on Friday at 6 pm add it
-add call tomorrow at 3 pm New York time|add call tomorrow at 3 pm CET|add call tomorrow at 3 pm Pacific
-my flight lands at 6 pm tomorrow so add dinner to my calendar for tomorrow
 book me a dentist appointment before Friday|get me a haircut appointment after January 5th
-I need the cake picked up by Friday|put work in my calendar tomorrow from 10 to 6 am
+I need the cake picked up by Friday
 bring my 3 pm meeting tomorrow forward by 30 minutes|extend my 3 pm meeting tomorrow by an hour
 make my 3 pm meeting tomorrow 30 minutes longer|download my bank statement from January 1st to January 31st
-show my transactions from March 1st to March 31st|book a train to Boston on Friday arriving at 5 pm
+show my transactions from March 1st to March 31st
 order flowers for delivery on Friday, the party is at 5 pm|add gym on February 29th at 9 am
-add yoga tomorrow at 11 Main Street|add lunch tomorrow at noon and gym at six pm
-get me a haircut on Friday but I can't do 3 pm|book a dentist appointment on Friday avoid 3 pm
-get me a haircut on Friday I'm busy from 1 to 3 pm|get me a haircut on Friday I'm at work from 9 to 5 pm
-get me a haircut on Friday I need to pick up the kids at 3 pm|book a haircut tomorrow, I finish work at 5 pm
-book a cab tomorrow I have a meeting at 6 pm|book a babysitter for Friday the show starts at 8 pm
-book a dentist appointment on Friday from 3 pm onwards
+add lunch tomorrow at noon and gym at six pm
 add dentist to my calendar on the 5th in Feb at 3 pm|book a dentist appointment a Friday in Feb at 3 pm
 I spoke with Tom on Wednesday at 3 pm add it to my calendar|add Monday's meeting at 3 pm it lasted an hour
 I played tennis on Saturday at 10 am put it in my calendar|add prep for Monday to my calendar at 3 pm
 add shopping for Friday to my calendar at 3 pm|add a meeting to discuss the Friday deadline to my calendar at 3 pm
-add Good Friday lunch to my calendar at 1 pm|put Midnight Mass in my calendar for December 31st
-add dentist on Tuesday at 3 pm with a 15 minute buffer|add dentist on Tuesday at 3 pm, allow 20 minutes for parking
-add dentist on Tuesday at 3 pm notify me 30 minutes prior|I need a table for two tomorrow, the kids go to bed at 7 pm
-reserve a table for four tomorrow, the show starts at 8 pm|book a haircut for tomorrow, I'm at work until 4 pm
-add dentist to my calendar on Friday at 3 pm with a 30 minute reminder|I need the receipts from March 1st to March 31st
-add a workshop to my calendar on Friday at 3 pm with a 15 minute break|get me the emails from Friday
-add dentist tomorrow at 3 pm and set a 30 minute reminder|I want to see my photos from July 4th
+add Good Friday lunch to my calendar at 1 pm
+I need the receipts from March 1st to March 31st
+get me the emails from Friday
+I want to see my photos from July 4th
 put lunch with Maya on Friday and dinner with Sam at 8 pm in my calendar|put the volume at 10
 put gym in my calendar tomorrow and dentist at 2 pm|book a haircut on Friday and a massage at 3 pm
 I want the thermostat at 20|put a bid on the lamp at 20"""
@@ -555,10 +538,23 @@ def test_leafing_to_the_right_month_is_called_for():
     (("add dentist Tuesday at 9 room 4",), "26-12-29 9:00/21:00"),
     (("add yoga tomorrow at 6 pm for seventy five minutes",), "26-12-28 18:00-19:15"),
     (("schedule the cleaners for a week on Thursday, one o'clock in the afternoon",), "27-01-07 13:00"),
+    (("put holiday in my calendar for two weeks from Friday",), "27-01-01"),
+    (("book a cottage for a week from Saturday",), "27-01-02..27-01-09"),
+    (("book a haircut tomorrow between 2 and 4 pm",), "26-12-28"),
+    (("Marguerite wants a piano lesson tomorrow at noon. Forty minutes is plenty, so add that to the planner.",),
+     "26-12-28 12:00-12:40"),
+    (("The boiler's cover runs out on February 28th. Book an engineer for Friday, we're in between ten and noon.",),
+     "27-01-01"),
+    (("I'm worried about Pickle's teeth, book her a visit to the vet two weeks from today at quarter to five in the "
+      "afternoon.",), "27-01-10 16:45"),
+    (("Book us a hotel room in Leeds for two nights from the 20th of January. One double.",), "27-01-20..27-01-22"),
+    (("Book me a table at Osteria Nove, tomorrow night, 8:30, party of two.",), "26-12-28 20:30"),
+    (("My train goes at five to eight in the morning on the 11th of March and it gets in at twenty past one in the "
+      "afternoon. Add it to the trip plan.",), "27-03-11 7:55-13:20"),
+    (("The show starts at 8 on Friday. Book a cab for Thursday.",), "26-12-31"),
     *(((x,), "") for x in (
-        "put holiday in my calendar for two weeks from Friday", "book a cottage for a week from Saturday",
         "log my run on Saturday at 8 am", "add a taxi expense from October 12th", "add a meeting on Monday the 5th at 3 pm",
-        "book a haircut tomorrow between 2 and 4 pm", "add Priya to the lunch on Friday",
+        "add Priya to the lunch on Friday",
         "decline the standup in my calendar tomorrow", "mark the dentist appointment tomorrow as confirmed",
         "I need the receipts from Friday"))])
 def test_more_everyday_wordings(texts, expected):
@@ -628,3 +624,554 @@ def test_a_message_is_passed_on_in_the_users_own_words(text):
     ("message Anna that lunch is on and add it to my calendar tomorrow", "2026-12-28")])
 def test_the_rest_of_the_request_is_still_explained(text, part):
     assert part in whens.facts(text, NOW)
+
+
+# Only some of the words are about the entry, or the time is not clear while the day is.
+PARTLY = """get me a haircut on Friday I need to pick up the kids at 3 pm = 27-01-01
+I need a table for two tomorrow, the kids go to bed at 7 pm = 26-12-28
+add gym tomorrow at 7 10 pm = 26-12-28
+add gym tomorrow at 6 05 pm = 26-12-28
+add gym tomorrow at seven eleven pm = 26-12-28
+add gym tomorrow at six twenty eight in the evening = 26-12-28
+add gym tomorrow at a quarter to midnight = 26-12-28 23:45
+add gym tomorrow at five minutes to midnight = 26-12-28 23:55
+add gym tomorrow at seven minutes to five pm = 26-12-28
+add class tomorrow at 5 pm for 1.5 hours = 26-12-28 17:00-18:30
+add class tomorrow at 5 pm for 2 1/2 hours = 26-12-28 17:00-19:30
+add class tomorrow at 5 pm for an hour and a quarter = 26-12-28 17:00-18:15
+add class tomorrow at 5 pm for three quarters of an hour = 26-12-28 17:00-17:45
+add drinks tonight at twelve = 26-12-27
+add party tomorrow night from 9 to 2 = 26-12-28
+put drinks in tomorrow evening from 8 to 12 = 26-12-28
+add party tomorrow at 8 until 1 in the morning = 26-12-28
+add brunch on Friday from 10 to 12 in the morning = 27-01-01
+add call tomorrow at 3 pm New York time = 26-12-28
+add call tomorrow at 3 pm CET = 26-12-28
+add call tomorrow at 3 pm Pacific = 26-12-28
+my flight lands at 6 pm tomorrow so add dinner to my calendar for tomorrow = 26-12-28
+put work in my calendar tomorrow from 10 to 6 am = 26-12-28
+book a train to Boston on Friday arriving at 5 pm = 27-01-01
+add yoga tomorrow at 11 Main Street = 26-12-28
+get me a haircut on Friday but I can't do 3 pm = 27-01-01
+book a dentist appointment on Friday avoid 3 pm = 27-01-01
+get me a haircut on Friday I'm busy from 1 to 3 pm = 27-01-01
+get me a haircut on Friday I'm at work from 9 to 5 pm = 27-01-01
+book a haircut tomorrow, I finish work at 5 pm = 26-12-28
+book a cab tomorrow I have a meeting at 6 pm = 26-12-28
+book a babysitter for Friday the show starts at 8 pm = 27-01-01
+book a dentist appointment on Friday from 3 pm onwards = 27-01-01
+put Midnight Mass in my calendar for December 31st = 26-12-31
+add dentist on Tuesday at 3 pm with a 15 minute buffer = 26-12-29 15:00
+add dentist on Tuesday at 3 pm, allow 20 minutes for parking = 26-12-29
+add dentist on Tuesday at 3 pm notify me 30 minutes prior = 26-12-29 15:00
+reserve a table for four tomorrow, the show starts at 8 pm = 26-12-28
+book a haircut for tomorrow, I'm at work until 4 pm = 26-12-28
+add dentist to my calendar on Friday at 3 pm with a 30 minute reminder = 27-01-01 15:00
+add a workshop to my calendar on Friday at 3 pm with a 15 minute break = 27-01-01 15:00
+add dentist tomorrow at 3 pm and set a 30 minute reminder = 26-12-28 15:00"""
+
+
+@pytest.mark.parametrize("line", PARTLY.split("\n"))
+def test_what_is_clear_is_kept_when_the_rest_is_not(line):
+    text, _, expected = line.partition(" = ")
+    assert show(wish(text)) == expected and not wish(text).timeless
+
+
+HOURS = ("30 minutes", "45 minutes", "1 hour", "1 hour 30 minutes", "2 hours")
+
+
+def lengths(chosen, role="radio", labels=HOURS, known=True):
+    obs = form(("Date (like 2026-05-31)", "2026-12-30"), ("Time (like 14:30)", "18:45"))
+    obs.elements.insert(2, Element(49, "text", "Duration"))
+    for i, label in enumerate(labels):
+        on = label == chosen
+        obs.elements.insert(3 + i, Element(50 + i, role, label, ("checked" if on else "not checked") if role == "radio" else "",
+                                    (300, i * 30, 80, 20), pressable=True, chosen=on if known else None))
+    return obs
+
+
+COURT = "Reserve court two for us on Wednesday, starting quarter to seven in the evening, for an hour and a half."
+
+
+@pytest.mark.parametrize("role,known", [("radio", True), ("button", True), ("button", False)])
+def test_the_length_is_chosen_before_saving(role, known):
+    obs, w = lengths("1 hour", role, known=known), wish(COURT)
+    assert "1 hour 30 minutes" in whens.objection(w, CLICK, at(obs, "Save"), obs)
+    e, text = whens.repair(w, CLICK, at(obs, "Save"), obs)
+    assert e.label == "1 hour 30 minutes" and text is None and whens.helps(w, CLICK, e, obs)
+    assert whens.objection(w, CLICK, e, obs) is None
+    assert "instead" in whens.objection(w, CLICK, at(obs, "2 hours"), obs)
+    done = lengths("1 hour 30 minutes", role, known=known)
+    assert whens.objection(w, CLICK, at(done, "Save"), done, {"1 hour 30 minutes"}) is None
+
+
+def test_a_length_that_is_not_offered_or_not_asked_for_is_left_alone():
+    obs = lengths("30 minutes", labels=HOURS[:3])
+    assert whens.objection(wish(COURT), CLICK, at(obs, "Save"), obs) is None
+    obs = lengths("1 hour")
+    assert whens.objection(wish("Reserve court two on Wednesday at 6:45 pm"), CLICK, at(obs, "2 hours"), obs) is None
+
+
+def test_the_length_follows_from_the_end_also_when_the_half_of_the_day_is_open():
+    w = wish("The kids want to play tennis on the 21st of February. Reserve court four from half past nine to quarter past "
+             "ten that morning.")
+    obs = lengths("1 hour")
+    assert whens.repair(w, CLICK, at(obs, "Save"), obs)[0].label == "45 minutes"
+
+
+@pytest.mark.parametrize("label,minutes", [
+    ("90 min", 90), ("1h30", 90), ("1h 30m", 90), ("1.5 hours", 90), ("1½ hours", 90), ("Half an hour", 30),
+    ("45 mins (£30)", 45), ("1 hour – $45.00", 60), ("three quarters of an hour", 45), ("2 people", None), ("30", None),
+    ("Hour", None), ("Book", None)])
+def test_lengths_on_buttons(label, minutes):
+    assert whens._read_length(label) == minutes
+
+
+@pytest.mark.parametrize("label,hint,typed,right", [
+    ("Date of visit (DD/MM/YYYY)", "", "08/01", "08/01/2027"), ("Date of visit", "DD.MM.YYYY", "8 January", "08.01.2027"),
+    ("Date (MM/DD/YYYY)", "", "08/01/2027", "01/08/2027"), ("Date (D/M/YY)", "", "8/1", "8/1/27"),
+    ("MM/DD/YYYY", "MM/DD/YYYY", "January 8", "01/08/2027"), ("Date (YYYY-MM-DD)", "", "08/01/2027", "2027-01-08")])
+def test_a_typed_date_is_written_the_way_the_field_wants_it(label, hint, typed, right):
+    obs, w = form((label, "")), wish("Book him in at the vet for Friday the 8th of January at quarter past eleven")
+    obs.elements.insert(0, Element(90, "text", "Date of the visit"))
+    at(obs, label).hint = hint
+    assert fill(obs, label, typed, w) == right
+    at(obs, label).value = typed if "/" in typed else ""
+    assert whens.helps(w, {"do": "fill", "text": right}, at(obs, label), obs)
+    assert whens.repair(w, CLICK, at(obs, "Save"), obs)[1] == right
+    at(obs, label).value = right
+    assert whens.objection(w, CLICK, at(obs, "Save"), obs) is None
+
+
+def test_a_date_of_birth_is_not_the_day_of_the_visit():
+    obs, w = form(("Date of birth (DD/MM/YYYY)", "")), wish("Book him in at the vet for Friday the 8th of January at 3 pm")
+    assert fill(obs, "Date of birth (DD/MM/YYYY)", "01/02/2020", w) == "01/02/2020"
+    assert whens.objection(w, CLICK, at(obs, "Save"), obs) is None
+
+
+def test_a_date_that_could_be_read_two_ways_fits_when_one_of_them_does():
+    obs, w = form(("Date", "")), wish("Book him in at the vet for Friday the 8th of January at 3 pm")
+    assert fill(obs, "Date", "08/01/2027", w) == "08/01/2027" == fill(obs, "Date", "08/01/2027", w)
+
+
+# What an independent review found: each of these once gave the day or time of something else.
+REVIEWED = """The wedding is on March 20th. Book a hotel for the night before
+My flight is on March 5th at 7 am. Book an airport hotel for the night before
+The party is on March 20th. Add a reminder two days earlier
+The party is on March 20th. Put cleaning in my calendar for the day after at 10 am
+I've a meeting in London on Tuesday. Book me a train the evening before
+Remind me the day before Tom's birthday on March 3rd
+Add a meeting two days after the wedding on March 5th
+The conference starts on March 15th. Book me a hotel from the 14th to the 17th
+The wedding is on March 20th. Book a hotel for two nights from the 19th
+We move on March 27th. Book the cleaner for the 25th at 9 am
+We're in Rome in March. Book a table for the 14th at 8 pm
+Easter is on March 28th this year. Book a table for the 28th at 1 pm
+Jo wanted Monday but we agreed on Tuesday at 2 pm. Add a call with her
+My boss wanted Thursday but we settled on Friday at 4 pm. Put it in my calendar
+My dentist appointment is on Friday at 3 pm. Can you make it Monday instead?
+My haircut on Friday is at 3 pm. Can you put it back an hour?
+I have a call with Jo on Friday at 3 pm. I want it on Monday
+I've booked a table for Friday at 7 pm. Make it for six people
+Scrap Friday's lunch. Put it on Monday at 1 pm
+Put my dentist appointment on Friday back to 4 pm
+Put the meeting tomorrow back by 30 minutes
+Make my Friday meeting start at 4 pm
+Get rid of the 3 pm call on Friday in my calendar
+Add gym tomorrow at 6 pm. Also dinner with Sam on Friday at 8 pm
+Add gym tomorrow at 6 pm. Then add dinner at 8 pm
+Put the dentist in for Monday at 9 am. Put the vet in for 11 am
+Book a table for Friday at 7 pm. Book a cab for 6:30 pm
+What time is my meeting on Friday? I need to book a cab
+Go to March 5th in my calendar
+Open the 3 pm event on Friday in my calendar"""
+
+
+@pytest.mark.parametrize("text", REVIEWED.split("\n"))
+def test_other_days_changes_and_several_entries_give_no_opinion(text):
+    assert not whens.asked([text], datetime(2027, 2, 10, 10))
+
+
+BESIDE = """Book a table tomorrow at 7 pm. I'll be 10 minutes late
+Book a table for Friday at 7 pm. They hold it for 15 minutes
+Add a dentist appointment on Friday at 9 am. They charge if you're 15 minutes late
+Add a swim on Friday at 7 am. The pool is a 10 minute walk
+Add the dentist on Friday at 9 am. Allow 40 minutes for traffic
+Schedule a call with Ben tomorrow at 11 am. Keep 15 minutes free after it
+Add a scan on Friday at 9 am. I mustn't eat for 6 hours
+Add a scan on Friday at 9 am. I have to fast for 12 hours
+Add a meeting tomorrow at 3 pm. The one before lasts 45 minutes
+Add a meeting tomorrow at 3 pm. The drive takes 40 minutes
+Add a dentist appointment on Friday at 9 am. The journey is 25 minutes
+Schedule a call with Ben tomorrow at 11 am. Give me a 10 minute heads up
+Put lunch in my calendar for Sunday at noon. The roast takes 3 hours
+Add a scan on Friday at 9 am. Results take 2 hours"""
+
+
+@pytest.mark.parametrize("text", BESIDE.split("\n"))
+def test_the_length_of_something_else_is_not_taken(text):
+    w = whens.asked([text], datetime(2027, 2, 10, 10))
+    assert w.days and len(w.start) == 1 and not w.end and w.length is None
+
+
+@pytest.mark.parametrize("text", [
+    'Get me a haircut on Friday. My interview is at 3 pm',
+    "Book a hairdresser for Friday morning. The wedding's at 1 pm",
+    "Book a haircut for Saturday. The party's from 7 pm to 11 pm",
+    "Book a table for Saturday. We're going to the theatre at 8 pm",
+    'Book a table for Saturday. Our show is at 8 pm',
+    'Add coffee with Ann to my calendar tomorrow. Her train is at 4 pm',
+    'Book a massage for Friday. Yoga is at 6 pm',
+])
+def test_the_time_of_something_else_is_not_taken(text):
+    w = whens.asked([text], datetime(2027, 2, 10, 10))
+    assert w.days and not w.start and not w.end and not w.timeless
+
+
+@pytest.mark.parametrize("text,start,length", [
+    ("Add football on Friday. Kick-off is at 3 pm", 900, None), ("Add a call on Friday at 1430 hours", 870, None),
+    ("Book me a haircut tomorrow at 4 pm. It's 45 minutes", 960, 45),
+    ("Add a meeting tomorrow at 3 pm. It'll take an hour and a half", 900, 90),
+    ("Add yoga on Friday at 9 am. The class lasts 75 minutes", 540, 75),
+    ("I need a haircut on Friday. Book me in for 3 pm", 900, None),
+    ("Add the school concert on Friday. The concert starts at 8 pm", 1200, None),
+    ("Put Maya's swimming in for tomorrow. It starts at quarter past four in the afternoon and lasts 45 minutes",
+     975, 45)])
+def test_a_remark_about_the_entry_itself_counts(text, start, length):
+    w = whens.asked([text], datetime(2027, 2, 10, 10))
+    assert w.start == {start} and w.length == length
+
+
+def test_a_time_that_is_not_understood_is_not_asked_for():
+    for time in ("on Friday at fourteen thirty", "on Friday at fifteen hundred", "on 25 Feb, 3-4:30 pm"):
+        assert not whens.asked([f"Add a meeting {time}"], datetime(2027, 2, 10, 10)).timeless
+
+
+def page(*rows, start="15:00"):
+    """A form with the day and start filled in, and below it (role, label, value) in the order of the page."""
+    obs = form((START, "2026-12-28"), (TIME, start), buttons=())
+    rows = (*rows, ("button", "Save", ""))
+    obs.elements += [Element(40 + i, r, n, v, (0, 300 + i * 30, 80, 20), pressable=r not in ("text", "heading", "textfield"),
+                             editable=r == "textfield") for i, (r, n, v) in enumerate(rows)]
+    return obs
+
+
+def radios(*labels, on=0):
+    return [("radio", x, "checked" if i == on else "not checked") for i, x in enumerate(labels)]
+
+
+HOUR = "book the room tomorrow at 3 pm for an hour"
+
+
+@pytest.mark.parametrize("request_,rows", [
+    ("add a call tomorrow at 3 pm for an hour and remind me 10 minutes before",
+     [("dropdown", "Duration", "1 hour (options: 30 minutes, 1 hour)"), ("text", "Remind me", ""),
+      *radios("10 minutes", "30 minutes", "1 hour")]),
+    (HOUR, [("text", "Remind me", ""), *radios("10 minutes", "30 minutes", "1 hour")]),
+    (HOUR, [("text", "Parking", ""), *radios("No parking", "1 hour (£2.00)", "2 hours (£4.00)")]),
+    (HOUR, [("text", "Extras", ""), *radios("None", "30 minutes", "1 hour")]),
+    (HOUR, [("dropdown", "Duration", "1 hour (options: 30 minutes, 1 hour)"), ("text", "Equipment hire", ""),
+            ("button", "30 minutes", ""), ("button", "1 hour", "")]),
+    (HOUR, [("text", "Cooking time", ""), *radios("30 minutes", "1 hour", "2 hours")]),
+    (HOUR.replace("an hour", "15 minutes"),
+     [("text", "Duration", ""), *radios("30 minutes", "45 minutes", "1 hour"), ("text", "Remind me", ""),
+      *radios("5 minutes", "10 minutes", "15 minutes")]),
+    (HOUR.replace("an hour", "30 minutes"),
+     [("text", "Duration: 30 min", ""), ("button", "+15 min", ""), ("button", "+30 min", "")]),
+    (HOUR.replace("an hour", "50 minutes"), [("text", "Lane", ""), *radios("25 m", "50 m")]),
+    (HOUR, [("textfield", "Duration", "1"), ("dropdown", "Unit", "hours (options: minutes, hours)")]),
+    (HOUR, [("textfield", "Length", "120"), ("textfield", "Width", "40")]),
+])
+def test_other_lengths_on_the_page_are_left_alone(request_, rows):
+    obs, w = page(*rows), wish(request_)
+    assert w.length and whens.objection(w, CLICK, at(obs, "Save"), obs) is None
+    for e in obs.elements:
+        assert e.role not in ("radio", "button") or whens.misses(w, e, obs) is None
+        assert not e.editable or e.el < 40 or fill(obs, e.label, e.value, w) == e.value
+
+
+def test_the_length_is_found_beside_a_reminder():
+    obs = page(("text", "How long?", ""), *radios("30 min", "1 hour", "90 min"), ("textfield", "Notes", ""))
+    assert whens.repair(wish(HOUR), CLICK, at(obs, "Save"), obs)[0].label == "1 hour"
+
+
+@pytest.mark.parametrize("before,label,hint,value", [
+    ("Date of birth", "DD/MM/YYYY", "DD/MM/YYYY", "14/03/2019"), ("Details", "DD/MM/YYYY", "DD/MM/YYYY", "14/03/2019"),
+    ("", "Start", "DD/MM/YYYY HH:MM", "08/01/2027 15:00"),
+    ("", "Date", "DD/MM/YYYY - DD/MM/YYYY", "08/01/2027 - 09/01/2027")])
+def test_other_dates_and_longer_formats_are_left_alone(before, label, hint, value):
+    obs, w = form((label, value)), wish("book him in at the vet on Friday the 8th of January at 3 pm")
+    obs.elements.insert(0, Element(90, "text", before))
+    at(obs, label).hint = hint
+    assert fill(obs, label, value, w) == value and whens.objection(w, CLICK, at(obs, "Save"), obs) is None
+
+
+# The second review: another sentence has a day, a time or a length of its own.
+ASIDES = """I need a haircut on Friday at 3 pm. The wedding is on Saturday. = 02-12 15:00-
+We need a babysitter on Saturday from 6 to 11 pm. The kids have a party on Sunday. = 02-13 18:00-23:00
+I need a dentist appointment on March 3rd at 2 pm. I go on holiday on March 10th. = 03-03 14:00-
+We need a table on Friday at 7 pm. Mum lands on Thursday. = 02-12 19:00-
+Book a table on Saturday at 7 pm. We move house on the 27th. = 02-13 19:00-
+The auditors come on March 4th. Put a review meeting in my calendar for Thursday at 2 pm. = 02-11 14:00-
+Schedule a call with Ana on Monday at 10 am. The report goes to the board on the 22nd. = 02-15 10:00-
+Put lunch with Priya in my calendar for Saturday at half twelve. My parents are visiting from the 20th. = 02-13 0:30/12:30-
+Schedule a call tomorrow from 2 to 3 pm, there's a strike on Monday. = 02-11 14:00-15:00
+Book the studio tomorrow from 4 to 6 pm because our gig is on Saturday. = 02-11 16:00-18:00
+Book a massage on Friday at 3 pm, I'm back at work on Monday. = 02-12 15:00-
+Book the vet on Friday at 3 pm, we're leaving on Sunday. = 02-12 15:00-
+I rang them this morning. Schedule a call with the bank tomorrow from 2 to 2:30 pm. = 02-11 14:00-14:30
+Add a meeting on Friday at 9. I'm out tonight. = 02-12 9:00/21:00-
+Add a dentist appointment on Tuesday at quarter past ten. Send the confirmation tonight. = 02-16 10:15/22:15-
+My exam is on March 5th. Add drinks to my calendar for the next day at 7 pm. = -
+Lee is off on Monday. Schedule a call with him at 10 am the next day. = -
+Mum's birthday is on March 5th. Add lunch to my calendar for that Sunday at 1 pm. = -
+Book me a haircut on Friday at 3 pm, it costs 60 pounds an hour. = 02-12 15:00-
+Book the court tomorrow at 6 pm. £8 an hour is fine. = 02-11 -
+Book the court tomorrow at 6 pm. It's 8 pounds for an hour. = 02-11 18:00-
+Book me a haircut on Friday at 3 pm, I only get 30 minutes for lunch. = 02-12 15:00-
+Schedule a call on Tuesday at 11 am. We don't need an hour. = 02-16 11:00-
+Add yoga to my calendar tomorrow at 6:30 pm. Then block 30 minutes for a shower. = 02-11 18:30-
+Book the vet for Monday. I've got to pick up the kids at 4. = 02-15 -
+Book the vet for Monday. Sam has a meeting at 11 am that day. = 02-15 -
+Book the vet for Monday. I've a call at 11 am. = 02-15 -
+Book the vet for Monday. Happy hour is from 5 to 7 pm. = 02-15 -
+Get me a dentist appointment on Tuesday. Opening hours are 9 am to 5 pm. = 02-16 -
+Book the vet for Monday. My shift finishes at 2 pm. = 02-15 -
+Book the vet for Monday. Dinner is at 8 pm. = 02-15 -
+Book the vet for Monday. Rosa will join us at 4 pm. = 02-15 -
+Book the vet for Monday. There's a fire drill at 2 pm. = 02-15 -
+Get me a dentist appointment on Tuesday. 10 would be perfect. = 02-16 -
+Get me a dentist appointment on Tuesday. Around 10 if possible. = 02-16 -
+Get me a haircut. The wedding is on Saturday. = -
+My train gets in at 6 pm tomorrow. Book me a cab to the hotel for 6:30. = -"""
+
+
+@pytest.mark.parametrize("line", ASIDES.split("\n"))
+def test_the_sentence_that_asks_for_the_entry_decides(line):
+    text, _, expected = line.partition(" = ")
+    w = whens.asked([text], datetime(2027, 2, 10, 10))
+
+    def clock(times):
+        return "/".join(f"{t // 60}:{t % 60:02}" for t in sorted(times))
+    days = " ".join(f"{d:%m-%d}" for d in sorted(w.days)) + ".." * bool(w.last)
+    assert f"{days} {clock(w.start)}-{clock(w.end)}".strip() == expected and not w.timeless
+
+
+@pytest.mark.parametrize("rows", [
+    [("text", "Would you like a foot massage as well?", ""), *radios("No thanks", "30 minutes", "1 hour")],
+    [("heading", "Reminder", ""), ("text", "We will send you a text message.", ""), ("button", "10 minutes", ""),
+     ("button", "30 minutes", ""), ("button", "1 hour", "")],
+    [("heading", "Time scale", ""), ("button", "15 min", ""), ("button", "30 min", ""), ("button", "1 hour", "")],
+    [("button", "Duration: 1 hour", "collapsed"), ("button", "Alert: none", "expanded"), ("option", "10 minutes", ""),
+     ("option", "30 minutes", ""), ("option", "1 hour", "")],
+    [("button", "Reminder: none", "expanded"), ("option", "10 minutes", ""), ("option", "1 hour", "")],
+    [("heading", "Duration", ""), ("button", "1 hour 30 €", ""), ("button", "2 hours 55 €", "")],
+])
+@pytest.mark.parametrize("long", ["an hour", "an hour and a half"])
+def test_choices_that_do_not_say_how_long_the_booking_is(rows, long):
+    obs, w = page(*rows), wish(HOUR.replace("an hour", long))
+    if rows[0][1] == "Duration" and long == "an hour":
+        assert whens.repair(w, CLICK, at(obs, "Save"), obs)[0].label == "1 hour 30 €"
+        return
+    assert whens.objection(w, CLICK, at(obs, "Save"), obs) is None
+    assert not any(whens.misses(w, e, obs) for e in obs.elements)
+
+
+@pytest.mark.parametrize("label,hint,value", [
+    ("Date (like 2026-05-31)", "DD/MM/YYYY", "2027-01-08"), ("Date", "DD/MM/YYYY", "08 / 01 / 2027"),
+    ("Date", "DD/MM/YYYY", "2027-01-08"), ("When", "DD/MM/YYYY", "08/01/2027 - 09/01/2027")])
+def test_a_right_date_in_another_form_is_left_alone(label, hint, value):
+    obs, w = form((label, value)), wish("book him in at the vet on Friday the 8th of January at 3 pm")
+    at(obs, label).hint = hint
+    assert fill(obs, label, value, w) == value and whens.objection(w, CLICK, at(obs, "Save"), obs) is None
+
+
+def test_a_heading_is_not_the_name_of_a_field():
+    obs, w = form(("DD/MM/YYYY", "14/03/1985")), wish("book him in at the vet on Friday the 8th of January at 3 pm")
+    obs.elements.insert(0, Element(90, "heading", "Your appointment"))
+    at(obs, "DD/MM/YYYY").hint = "DD/MM/YYYY"
+    assert whens.objection(w, CLICK, at(obs, "Save"), obs) is None
+
+
+# The third review: corrections, days that are out of the question, other people's times and lengths.
+OTHERS = """Book a table for Friday at 7 pm. No, Saturday. = -
+Book a table for Friday at 7 pm. Sorry, 8 pm. = -
+Book a table for Friday at 7 pm. I mean 8 pm. = -
+Book a table for Friday at 7 pm. Actually Saturday is better. = -
+Book a table for Friday at 7 pm. Saturday would be better. = -
+Put a catch-up with Dana in my calendar on Monday at 2 pm. Sorry, I meant Tuesday. = -
+Put a catch-up with Dana in my calendar on Monday at 2 pm. No wait, 3 pm. = -
+Add a viewing on Thursday at 5 pm. Scratch that, 5:30. = -
+Book a haircut on Friday at 3 pm. Wait, no, Saturday at 3 pm. = -
+Schedule a call with Lena for tomorrow at 2 pm for an hour. No, half an hour. = -
+Schedule a call with Lena on February 25th from 2 to 3 pm to discuss the launch on Monday. = -
+Book the meeting room on February 25th from 2 to 4 pm to prepare for the board meeting on March 2nd. = -
+Add lunch on Friday from 12 to 1 pm to talk about Monday. = -
+Schedule a meeting tomorrow from 10 to 11 am to plan the party on Saturday. = -
+Schedule a call with Lena on February 25th from 2 to 3 pm, payday is Friday. = 02-25 14:00-15:00
+Get me a slot with the physio on March 2nd at 9:15, Nadia is free from 2 to 4 pm on Thursday. = 03-02 9:15/21:15-
+Book the studio tomorrow at 10 am to rehearse for the gig on Saturday = -
+I'm away on Friday. Book me a haircut at 3 pm. = -
+I can't do Friday. Book me a haircut at 3 pm. = -
+I'm busy on Friday. Book me a haircut at 3 pm. = -
+We're flying to Spain on Friday. Book me a haircut at 3 pm. = -
+Tuesday is fully booked. Get me a dentist appointment at 10 am. = -
+Anything but Tuesday. Book me a cleaner at 10 am. = -
+Book me a haircut because I fly on Saturday. = -
+I've got an interview on Tuesday. Get me a haircut at 10 am = -
+Need a haircut, the wedding's on Saturday = -
+Schedule a dentist appointment on Monday. At 9 am I have school drop-off. = 02-15 -
+Schedule a dentist appointment on Monday. From 2 to 4 pm the kids are at football. = 02-15 -
+Book a dentist appointment for Friday. At 9 am I have a meeting. = 02-12 -
+My lunch break is from 12 to 1, so book the small meeting room tomorrow. = 02-11 -
+Book the small meeting room tomorrow, the baby naps from 1 to 3 pm. = 02-11 -
+Get us a table for two on Friday, the film ends at 9 pm. = 02-12 -
+Book me a haircut on Friday at 3 pm, Tom can't come because he works until 8 pm. = 02-12 15:00-
+Schedule a dentist appointment on Monday. My meeting with Jo is at 3 pm. = 02-15 -
+Book me a haircut on Friday at 3 pm. They told me it's 60 euros for the hour. = 02-12 15:00-
+Book the hall for Sunday at 2 pm. I've been on hold for an hour. = 02-14 14:00-
+Book me a massage on Friday at 3 pm. It's 70 for an hour. = 02-12 15:00-
+Book a massage on Tuesday at 2 pm. They do an hour for 60. = 02-16 14:00-
+Book me a haircut on Friday at 3 pm, the drive there is about 25 minutes. = 02-12 15:00-
+Schedule a call on Friday. 1700 hours. = 02-12 -
+Schedule a call on Friday. The time is five. = 02-12 -
+Add a call with Jo to my calendar on Friday. The usual time, five. = 02-12 -
+Schedule a call on Friday. 17h30. = 02-12 -
+Schedule a call on Friday. 5ish. = 02-12 -
+Schedule a call on Friday. She can do five. = 02-12 -
+Schedule a call on Friday. How about five? = 02-12 -
+Schedule a call on Friday. We said five. = 02-12 -
+Schedule a call on Friday. Bring the two contracts. = -
+Schedule a call on Friday with Ann. = 02-12 - ask
+Book a table for Friday at 7 pm. No rush though. = 02-12 19:00-
+Add a course from March 3rd at 9 am until March 5th at 4 pm to my calendar = -
+Book me a haircut. Friday at three would be ideal. = 02-12 3:00/15:00-"""
+
+
+# The fourth: more ways to take something back, and times of something else in front of the request.
+OTHERS += """
+Book a table for Friday at 7 pm, I mean Saturday. = -
+Book a table for Friday at 7 pm, I mean 8 pm. = -
+Book a table for Friday at 7 pm. Um, Saturday. = -
+Book a table for Friday at 7 pm. Well, 8 pm. = -
+Book a table for Friday at 7 pm. Ah no, 8 pm. = -
+Book a table for Friday at 7 pm. My mistake, Saturday. = -
+Book a table for Friday at 7 pm. On reflection 8 pm. = -
+Book a table for Friday at 7 pm. Let's say Saturday. = -
+Book a table for Friday at 7 pm. Saturday. = -
+I finish work at 5:30. Book me in with the physio on Monday. = 02-15 -
+Maya finishes school at 3:15. Get her a dentist appointment on Tuesday. = 02-16 -
+Maya has piano at 5 pm. Get her a haircut on Tuesday. = 02-16 -
+The film starts at 9. Book me in with the physio on Monday. = 02-15 -
+I'll leave the office at 2, so book me in with the physio on Monday. = 02-15 -
+Rain is forecast from 4 pm. Book me in with the physio on Monday. = 02-15 -
+Room 4 is taken until 3. Book me in with the physio on Monday. = 02-15 -
+The dentist opens at 8 am. Book me in for Tuesday. = 02-16 -
+Maya naps at 1 pm. Book me in with the physio on Monday. = 02-15 -
+Get me a haircut on Thursday morning. The next class is on Saturday at 9 am. = 02-11 -
+Add a parents' evening to my calendar on February 25th. The other meeting is on Friday at 4 pm. = 02-25 -
+Add a meeting with HR on Friday. My first meeting is at 9 am. = 02-12 -
+Add a call with Ann on Friday. The call with Bob starts at 2 pm. = 02-12 -
+Book a piano lesson on Monday. The piano tuner is coming at 2 pm. = 02-15 -
+Book a swim lesson on Monday. The swim club starts at 7 pm. = 02-15 -
+Book a meeting room on Monday. The room gets locked at 7 pm. = 02-15 -
+Book a tour of the castle on Sunday. The castle opens at 10 am. = 02-14 -
+Book the court for Saturday. The course next door finishes at 4 pm. = 02-13 -
+Book a piano lesson on Monday. The lesson starts at 2 pm. = 02-15 14:00-
+Book a cleaner for Monday at 9 am for two hours, prices go up on March 1st. = -
+Book me in with the physio on Monday, prices go up on March 1st. = -
+Book me a cleaner on Monday at 9 am, relatives come on March 1st. = -
+Book me a haircut on Friday at 3 pm, schools break up on the 19th. = -
+Book me a haircut on Friday the 19th at 3 pm. = 02-19 15:00-
+Add drinks with Sam to my calendar on Monday in three weeks at 6 pm. = -
+Book the vet for Tuesday in two weeks at 9 am. = -
+Add drinks to my calendar on Friday, not this one but the one after, at 6 pm. = -
+Pencil in coffee with Uma Thursday 11 ish. = 02-11 -
+Add coffee with Uma to my calendar on Thursday 11ish. = 02-11 -"""
+
+
+@pytest.mark.parametrize("line", OTHERS.split("\n"))
+def test_only_what_is_surely_about_the_entry_counts(line):
+    text, _, expected = line.partition(" = ")
+    w = whens.asked([text], datetime(2027, 2, 10, 10))
+
+    def clock(times):
+        return "/".join(f"{t // 60}:{t % 60:02}" for t in sorted(times))
+    said = f"{' '.join(f'{d:%m-%d}' for d in sorted(w.days))} {clock(w.start)}-{clock(w.end)}{' ask' * w.timeless}"
+    assert said.strip() == expected and not w.last
+
+
+@pytest.mark.parametrize("rows", [
+    [("heading", "Group lesson", ""), *radios("60 min"), ("heading", "Private lesson", ""), *radios("30 min", "1 hour")],
+    [("text", "Do you need childcare during your visit?", ""), *radios("30 min", "1 hour", "2 hours")],
+    [("text", "Extend your session by", ""), *radios("30 min", "1 hour")],
+    [("text", "Session length: 60 minutes", ""), ("heading", "Floodlights", ""), *radios("30 min", "1 hour")],
+    [("text", "Session length: 60 minutes", ""), ("checkbox", "Floodlights", ""), *radios("30 min", "1 hour")],
+    [("text", "How long can we hold the court if you are late?", ""), *radios("15 min", "30 min", "1 hour")],
+    [("text", "Show slots every", ""), ("button", "30 min", ""), ("button", "1 hour", "")],
+    [("heading", "Parking", ""), ("text", "Duration", ""), *radios("30 min", "1 hour")],
+    [("heading", "Projector", ""), ("text", "Duration", ""), *radios("30 min", "1 hour")],
+    [("heading", "Reminder", ""), ("text", "How long?", ""), *radios("10 min", "30 min", "1 hour")],
+    [*radios("10 min", "30 min", "1 hour")]])
+def test_lengths_of_something_else(rows):
+    obs, w = page(*rows), wish(HOUR)
+    assert whens.objection(w, CLICK, at(obs, "Save"), obs) is None
+    assert not any(whens.misses(w, e, obs) for e in obs.elements)
+
+
+@pytest.mark.parametrize("before,label", [(("text", "Date of birth", ""), "DD/MM/YYYY"),
+                                          (("textfield", "Signature", "Bo"), "Date")])
+def test_dates_of_something_else(before, label):
+    obs, w = page(before, ("text", "*", ""), ("textfield", label, "14/03/1985")), wish(
+        "book him in at the vet tomorrow at 3 pm")
+    at(obs, label).hint = "DD/MM/YYYY"
+    assert whens.objection(w, CLICK, at(obs, "Save"), obs) is None
+    assert fill(obs, label, "14/03/1985", w) == "14/03/1985"
+
+
+def test_the_name_of_the_group_counts_as_its_heading():
+    obs, w = page(*radios("30 min", "1 hour")), wish(HOUR)
+    for name, wanted in (("Reminder", False), ("Duration", True)):
+        for e in obs.elements:
+            e.group = name if e.role == "radio" else ""
+        assert bool(whens.objection(w, CLICK, at(obs, "Save"), obs)) == wanted
+
+
+@pytest.mark.parametrize("form_", ["DD/MM/YYYY", "D.M.YY", "MM/DD/YYYY", "YYYY/MM/DD", "YYYY.MM.DD", "YYYY-MM-DD", "dd-mm-yy"])
+def test_what_is_written_is_read_back(form_):
+    e = Element(1, "textfield", "Date", editable=True, hint=form_)
+    d = date(2027, 1, 8)
+    written = whens._write_as(whens._format(e), d)
+    assert whens._read_as(whens._format(e), written) == d == whens._read_as(whens._format(e), written + ".")
+
+
+@pytest.mark.parametrize("before,label,request_", [
+    (("text", "When did your symptoms begin?", ""), "Date", "book me in at the clinic tomorrow at 3 pm"),
+    (("heading", "Insurance", ""), "Start date", "book me in at the clinic tomorrow at 3 pm"),
+    (("text", "Hello", ""), "Departure date", "book me in at the travel clinic tomorrow at 3 pm"),
+    (("text", "Hello", ""), "Event date", "book a cake tasting tomorrow at 3 pm")])
+def test_other_typed_dates(before, label, request_):
+    obs, w = page(before, ("textfield", label, "14/12/2025")), wish(request_)
+    obs.elements = [e for e in obs.elements if not e.label.startswith("Start date (like")]
+    at(obs, label).hint = "DD/MM/YYYY"
+    assert whens.objection(w, CLICK, at(obs, "Save"), obs) is None and fill(obs, label, "14/12/2025", w) == "14/12/2025"
+
+
+def test_a_birth_date_in_three_lists():
+    w = wish("book me in at the clinic on January 8th")
+    for name, wanted in (("Date of birth", False), ("Date", True)):
+        obs = page(("text", name, ""), ("dropdown", "Day", "14 (options: 1, 2, 8, 14)"),
+                   ("dropdown", "Month", "March (options: January, March)"), ("dropdown", "Year", "2026 (options: 2026, 2027)"))
+        obs.elements = [e for e in obs.elements if not e.label.startswith("Start date")]
+        assert bool(whens.repair(w, CLICK, at(obs, "Save"), obs)) == wanted
+
+
+def test_a_break_is_not_the_booking():
+    obs, w = form(("Length of break (minutes)", "10"), ("Length (minutes)", "10")), wish(HOUR)
+    assert fill(obs, "Length of break (minutes)", "10", w) == "10" and fill(obs, "Length (minutes)", "10", w) == "60"
+
+
+@pytest.mark.parametrize("end,wrong", [("11:00", True), ("17:00", False)])
+def test_an_end_before_the_start_is_looked_at_again(end, wrong):
+    obs = form((START, "2026-12-28"), (TIME, "16:15"), ("End time (like 14:30)", end))
+    assert whens.backwards(wish("put swim in my calendar tomorrow at 4:15 pm"), obs) == wrong
