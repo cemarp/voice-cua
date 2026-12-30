@@ -86,6 +86,8 @@ Fixed rules in code, not the model, decide these:
 - A date or time that differs from what you clearly asked for is corrected or held back before saving.
 - "Done" is refused while a send, save, delete or buy step you asked for is not recognised as done. If its result stays
   unclear, the agent stops and says so.
+- If an entry or change is typed in and not saved, the agent asks once whether to press the button that saves it, or says that it may not be
+  saved. It does not notice every case.
 - After a request for a table, "booked" is refused unless the screen says so or you agreed to the final step.
 - A second such step is announced as "again", and one your request never mentioned is marked as such.
 - Password fields are never filled in. While a password prompt is open, it can only open apps and links.
@@ -115,6 +117,70 @@ Measured on an M5 with 32 GB, while other heavy jobs were running, so the times 
 a spoken or typed command on a small test page. It passes only if the page ends in the right state and the agent finishes
 properly. Scores move by one or two tasks between runs.
 
+### Changes and new entries that were never saved
+
+Two gaps left by the check below were worked on in `abee067`:
+
+- **New entries it missed:** a new stock item with a plain "Create" button, or whose name is already elsewhere on the page.
+- **Changes to something that exists:** a changed severity in a diary, for example, that was never saved.
+
+If one button clearly saves the entry, the agent asks: *What I filled in ("Swim") may not be saved yet. Press "Save entry"?* If the right button is
+unclear, it does not guess. It ends by saying that what it filled in may not be saved, instead of "done". On pages that say they save by
+themselves it should stay silent.
+
+**The gain on new pages is small.** An agent that had not seen the change wrote 20 tasks on seven new pages (`edit-blind`). Each version ran
+twice, and nothing was tuned afterwards:
+
+| Typed, unseen | `b15febe`, 2 runs | `abee067`, 2 runs |
+|---|---|---|
+| Said "done" when it was not | 7, 7 | 6, 5 |
+| Page ended right | 12, 13 of 20 | 13, 14 of 20 |
+| Whole task passed | 7, 8 of 20 | 8, 9 of 20 |
+
+- Only one task clearly improved because of the change: an expense that was typed in and not saved. The agent now says it may not be saved. It
+  still does not save it. The other differences may be chance.
+- No false alarms: the three tasks on pages that save by themselves passed in every run.
+- **Still falsely reported as done:**
+  - Never saved: a pet's feeding change typed into the medicine form, which refused it (both runs), and a hive inspection that was filled in but
+    not logged (one run). The check should have caught both.
+  - Saved with a wrong detail, such as 30 hours instead of half an hour for a bike repair. This change does not check details.
+  - Only filled in, as asked, but with a choice missing.
+
+On the pages used during development, one run each:
+
+| Said "done" when it was not | `b15febe` | `abee067` |
+|---|---|---|
+| done-blind (seen) | 4 | 2 |
+| calendar | 1 | 1 |
+| calendar-blind | 0 | 0 |
+| when-blind | 1 | 0 |
+| when-blind2 | 1 | 0 |
+| when-blind3 | 1 | 1 |
+
+Known sets, typed, one run each on the final code. The `b15febe` column repeats the results published below:
+
+| Set | `b15febe` | `abee067` |
+|---|---|---|
+| calendar, 6 tasks | 4 | 4 |
+| calendar-blind | 5/12 | 5/12 |
+| when-blind, when-blind2, when-blind3 (seen) | 5/14, 3/16, 4/18 | 5/14, 3/16, 4/18 |
+| done-blind (seen) | 3, 2 of 16 | 3/16 |
+| notifications task, 8 repeats | 8/8 | 8/8 |
+| tuned | 20/20 | 20/20 |
+| held-out | 9/10 | 9/10 |
+| final | 12/12 | 12/12 |
+| blind | 12/12 | 11/12 |
+| stop-dev | 14/16 | 14/16 |
+| stop-blind | 13/16 | 13/16 |
+| claim-blind | 12/16 | 13/16 |
+| final-blind (seen) | 13/16 | 13/16 |
+| "I need a table" and party size | 9/9 and 4/4 | 9/9 and 4/4 |
+
+The task that failed in blind (`b_support`) comes and goes on either version: run in turn 24 times each, it passed 17 times on both.
+
+Independent reviewers went over the change three times. Three unlikely cases they found are left open, because the proposed fixes did more harm. In
+one of them, the agent may offer another form's Save button.
+
 ### Saying "added" when nothing was saved
 
 The agent sometimes typed an entry into a form, never pressed "Save entry" or "Add shift", and then said "added". Since `f8b29c0`
@@ -134,8 +200,8 @@ pages (`done-blind`). Each version ran twice, and nothing was tuned afterwards:
 | Whole task passed | 3, 3 of 16 | 3, 2 of 16 |
 
 - The question never came up in these runs. The same four tasks were falsely reported each time:
-  - A new stock item was typed in and never saved. This is the failure the change is meant for, and the rule stayed silent.
-  - A changed severity in a diary was not saved either. The rule only covers adding something, not changing it.
+  - A new stock item was typed in and never saved. This is the failure the change is meant for, and the rule stayed silent. Fixed since, see above.
+  - A changed severity in a diary was not saved either. The rule only covered adding something, not changing it. Fixed since, see above.
   - A stock count went into the wrong field.
   - A class sign-up was sent with half of the emergency contact's name.
 - In seven or eight of the 16 tasks the agent asked for permission where the test says no, so those cannot pass.
