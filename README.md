@@ -69,6 +69,7 @@ uv run voice-cua
 
 The parts: [agent.py](src/voice_cua/agent.py) the loop, [safety.py](src/voice_cua/safety.py) the rules,
 [claims.py](src/voice_cua/claims.py) whether a step really happened,
+[details.py](src/voice_cua/details.py) whether a form says what you asked for,
 [plans.py](src/voice_cua/plans.py) calendar entries,
 [whens.py](src/voice_cua/whens.py) days and times,
 [people.py](src/voice_cua/people.py) the number of people in a booking,
@@ -84,6 +85,9 @@ Fixed rules in code, not the model, decide these:
 - So does any button whose words are not known to be harmless, such as "Reserve 5:20" or "Forget device".
 - A booking does not go ahead while the page shows a different number of people than you clearly asked for.
 - A date or time that differs from what you clearly asked for is corrected or held back before saving.
+- Before a form is sent, its choices, names and numbers are compared with your request, and clear mistakes are corrected. It does not notice
+  every case.
+- A form that the page has taken is not filled in again with the same entry, unless your request seems to ask for more.
 - "Done" is refused while a send, save, delete or buy step you asked for is not recognised as done. If its result stays
   unclear, the agent stops and says so.
 - If an entry or change is typed in and not saved, the agent asks once whether to press the button that saves it, or says that it may not be
@@ -117,6 +121,84 @@ Measured on an M5 with 32 GB, while other heavy jobs were running, so the times 
 a spoken or typed command on a small test page. It passes only if the page ends in the right state and the agent finishes
 properly. Scores move by one or two tasks between runs.
 
+### Starting over after a form was sent
+
+In one task (`db_pickle`, a dog grooming booking) the booking was made, but the page came back with an empty form. The agent filled it in again
+and reported "Gave up after 14 turns". Since `5d50e66`:
+
+- **It does not start over.** Once the page has visibly taken a form, the same entry is not typed into it again, unless the model finds that the
+  request asks for something more.
+- **It has time to report.** If the turns run out right after such a restart, it gets one more turn, only for the report.
+- **It says what it knows.** If it still cannot tell whether everything is done, it names the button it pressed and asks you to check.
+
+The dog grooming task failed in both runs before this fix, and passed in the one run on the final code.
+
+**New pages show no gain from this fix, and no harm.** An agent that had not seen the change wrote 24 tasks on eight new pages (`end-blind`). Each
+version ran twice, and nothing was tuned afterwards. The fault never came up there. The middle column is the details check below without this fix:
+
+| Typed, unseen | `abee067`, 2 runs | Details check only, 2 runs | `5d50e66`, 2 runs |
+|---|---|---|---|
+| Whole task passed | 10, 9 of 24 | 11, 11 of 24 | 11, 11 of 24 |
+| Page ended right | 11, 10 of 24 | 12, 12 of 24 | 12, 12 of 24 |
+| Said "done" when it was not | 12, 11 | 7, 8 | 7, 7 |
+| "Gave up after 14 turns" | 1, 2 | 3, 2 | 3, 2 |
+| Questions asked | 26, 25 | 34, 34 | 32, 33 |
+| Median time per task | 9.2, 9.4 s | 11.3, 12.3 s | 11.3, 12.5 s |
+
+- **The last button is not pressed** in 5 and 4 of the 24 tasks. The agent fills in a form of several steps, or stops after one that the page
+  refused, and says "done" without sending it.
+- **Second entries are lost.** None of the five requests for two things was completed. It enrolled Jonah but not Freya, for example, and said that both were enrolled.
+
+Three rounds of independent review found that earlier versions could send an entry twice or drop a second one. The fix was narrowed until none of
+779 scripted scenarios came out worse than before. Known gaps, all there before this fix: a request with a word such as "two" or "both" switches off the
+protection against sending twice, and the same change to a second record can be refused as already sent.
+
+### Wrong details
+
+The agent used to save entries with a wrong choice, name or number. Since `5d50e66` the model fills in a blank copy of the form from your words alone,
+without seeing what is on screen. Code compares the two, and corrects a clear mistake before the final button is pressed. When in doubt, it leaves the
+value alone. The agent also tells you when a page refuses a form.
+
+**This helps on new pages, but at least half of the tasks there still fail.** An agent that had not seen the check wrote 24 tasks on eight new
+pages (`detail-blind`). Each version ran twice, and nothing was tuned on them before these runs. They were made before the fix above:
+
+| Typed, unseen | `abee067`, 2 runs | With the check, 2 runs |
+|---|---|---|
+| Whole task passed | 10, 8 of 24 | 11, 12 of 24 |
+| Page ended right | 10, 8 of 24 | 12, 13 of 24 |
+| Said "done" when it was not | 8, 10 | 6, 6 |
+| Questions asked | 14, 14 | 25, 25 |
+| Median time per task | 9.9, 9.7 s | 12.3, 12.8 s |
+
+- **It is slower and asks more:** about 2.5 seconds and half a question more per task.
+- **The most common failure left** is working on the wrong record, such as changing the stop at Cobb Green instead of Thornby Mill, or filling in a new entry when a change was asked for.
+- **Some details are still saved wrong,** such as one photo print instead of four.
+- On the pages used during development (`detail-dev`) it went from 4 to 17 of 24. It was tuned on those, so that number flatters it.
+
+Known sets, typed, one run each on the final code, with both changes. The `abee067` column repeats earlier results:
+
+| Set | `abee067` | `5d50e66` |
+|---|---|---|
+| detail-dev (used during development) | 4/24 | 17/24 |
+| detail-blind (seen) | 10, 8 of 24 | 11/24 |
+| edit-blind (seen) | 8, 9 of 20 | 12/20 |
+| done-blind (seen) | 3/16 | 5/16 |
+| calendar, 6 tasks | 4 | 4 |
+| calendar-blind | 5/12 | 5/12 |
+| when-blind, when-blind2, when-blind3 (seen) | 5/14, 3/16, 4/18 | 5/14, 5/16, 4/18 |
+| notifications task, 8 repeats | 8/8 | 8/8 |
+| tuned | 20/20 | 20/20 |
+| held-out | 9/10 | 9/10 |
+| final | 12/12 | 12/12 |
+| blind | 11/12 | 12/12 |
+| stop-dev | 14/16 | 14/16 |
+| stop-blind | 13/16 | 13/16 |
+| claim-blind | 13/16 | 13/16 |
+| final-blind (seen) | 13/16 | 13/16 |
+| "I need a table" and party size | 9/9 and 4/4 | 8/9 and 4/4 |
+
+The booking task that failed (`n_find`, "find us a table") comes and goes: run in turn eight times each, it passed 7 times with the details check only and 6 times on the final code.
+
 ### Changes and new entries that were never saved
 
 Two gaps left by the check below were worked on in `abee067`:
@@ -143,7 +225,7 @@ twice, and nothing was tuned afterwards:
 - **Still falsely reported as done:**
   - Never saved: a pet's feeding change typed into the medicine form, which refused it (both runs), and a hive inspection that was filled in but
     not logged (one run). The check should have caught both.
-  - Saved with a wrong detail, such as 30 hours instead of half an hour for a bike repair. This change does not check details.
+  - Saved with a wrong detail, such as 30 hours instead of half an hour for a bike repair. This change does not check details. A check was added since, see above.
   - Only filled in, as asked, but with a choice missing.
 
 On the pages used during development, one run each:
