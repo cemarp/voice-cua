@@ -79,6 +79,9 @@ class FakeModel:
         return r(cancel) if callable(r) else r
 
     def prefers(self, system, user, a, b, cancel=None):
+        if "Entry that was sent" in user:
+            one = " and Otto" not in user.split("\n")[0] and " and buns" not in user.split("\n")[0]
+            return 2.0 if one != ("A: the request also" in user) else -2.0
         step = user.split("Proposed next step: ")[1].split("\n")[0]
         return 2.0 if self.uncalled(step) else -2.0
 
@@ -2485,3 +2488,608 @@ def test_a_form_that_was_kept_before_the_yes_is_not_sent_again(make):
     task.finished.wait(5)
     assert len(t.saved) == 1, (task.result, task.history)
 
+
+
+def desk(rows, press=None):
+    """A form with choices. A row is (role, label, value, extras); a radio or toggle that is clicked is chosen."""
+    t = FakeTarget()
+    t.rows = [[r, n, v, {"form": 1, **(x[0] if x else {})}] for r, n, v, *x in rows]
+
+    def observe():
+        return Observation(t.tick, "App", "Desk", (0, 0, 800, 600), [
+            Element(i + 1, r, n, v, (0, i * 30, 80, 20), pressable=r not in ("text", "textfield", "dropdown"),
+                    editable=r in ("textfield", "dropdown"), **x) for i, (r, n, v, x) in enumerate(t.rows)])
+
+    def set_text(obs, e, text):
+        t._go(f"{e.label}={text}")
+        row = next(r for r in t.rows if r[1] == e.label)
+        row[2] = text + (" (options:" + row[2].partition(" (options:")[2] if " (options:" in row[2] else "")
+
+    def pressed(obs, e):
+        t._go(e.label)
+        row = next(r for r in t.rows if r[1] == e.label)
+        for r in t.rows:
+            if e.role == "radio" and r[0] == "radio" and r[3].get("group") == e.group:
+                r[2] = "checked" if r is row else "not checked"
+            if e.chosen is not None and r[3].get("chosen") is not None and r[3].get("group") == row[3].get("group"):
+                r[3]["chosen"] = r is row
+        if e.role == "checkbox":
+            row[2] = "not checked" if row[2] == "checked" else "checked"
+        if press:
+            press(t, e)
+
+    t.observe, t.set_text, t.press = observe, set_text, pressed
+    return t
+
+
+ORDER = [("textfield", "Customer", ""), ("radio", "Collects", "checked", {"group": "Handover"}),
+         ("radio", "We deliver", "not checked", {"group": "Handover"}), ("checkbox", "Gift wrap", "not checked"),
+         ("button", "Place order", ""), ("button", "Cancel", "")]
+PLACED = {"done": "The order was placed."}
+
+
+def noting(a, **said):
+    """Let the model say what the request says about each field, by label."""
+    a.model.asked = []
+
+    def note_down(system, user, schema, cancel=None):
+        a.model.asked.append(user)
+        lines = [line.partition(". ") for line in user.split("\n")[2:]]
+        return {n: next((v for k, v in said.items() if text.startswith(k.replace("_", " "))), "not said")
+                for n, _, text in lines}
+
+    a.model.note_down = note_down
+    a.model.prefers = lambda *x, **k: -2.0 if "Proposed" in x[1] else 1.0
+    return a
+
+
+def takes(t, e):
+    """What the form says when it is sent."""
+    if e.label == "Place order":
+        t.sent = {r[3].get("group") or r[1]: r[1] if r[0] == "radio" else r[2] for r in t.rows
+                  if r[0] != "button" and r[2] not in ("", "not checked")}
+        t.rows = [["text", "Thank you, the order was added", "", {}]]
+
+
+@pytest.mark.parametrize("presses", [True, False])
+def test_a_wrong_choice_is_put_right_before_the_form_goes(make, presses):
+    t = desk(ORDER, takes)
+    a = noting(make(t, put(1, "Dunn"), *[click(5)] * presses, *[PLACED] * 4), Handover="We deliver", Customer="Dunn")
+    task, _ = asked(a, "take an order for Dunn, we deliver it")
+    assert t.sent == {"Customer": "Dunn", "Handover": "We deliver"} and task.outcome == "done", (t.did, task.result)
+    assert len(a.model.asked) <= 2
+
+
+def test_nothing_is_touched_when_the_form_is_right(make):
+    t = desk(ORDER, takes)
+    a = noting(make(t, put(1, "Dunn"), click(5), *[PLACED] * 3), Handover="Collects", Customer="Dunn")
+    asked(a, "take an order for Dunn, she collects it")
+    assert t.did == ["Customer=Dunn", "Place order"]
+
+
+def test_a_guess_is_not_put_into_the_form(make):
+    t = desk(ORDER, takes)
+    a = noting(make(t, put(1, "Dunn"), click(5), *[PLACED] * 3), Handover="We deliver", Gift="yes")
+    asked(a, "take an order for Dunn")
+    assert t.did == ["Customer=Dunn", "Place order"]
+
+
+def test_a_detail_that_does_not_stick_is_asked_about_once(make):
+    t = desk(ORDER, takes)
+    real = t.press
+
+    def press(obs, e):
+        if e.label == "We deliver":
+            t._go(e.label)  # nothing happens
+        else:
+            real(obs, e)
+
+    t.press = press
+    a = noting(make(t, put(1, "Dunn"), click(5), click(5), *[PLACED] * 4), Handover="We deliver")
+    task, questions = asked(a, "take an order for Dunn, we deliver it", "no")
+    assert any("Collects" in q and "We deliver" in q for q in questions) and "Place order" not in t.did, (questions, t.did)
+    assert task.outcome == "declined"
+
+
+def test_the_right_record_is_opened_first(make):
+    rows = [("button", "Biscuit", "", {"chosen": True, "form": 0}), ("button", "Olive", "", {"chosen": False, "form": 0}),
+            ("textfield", "Medicine", ""), ("textfield", "Dose", ""), ("button", "Add to record", "")]
+
+    def press(t, e):
+        if e.label == "Olive":
+            t.rows[2][2] = t.rows[3][2] = ""  # another record brings up an empty form
+        if e.label == "Add to record":
+            t.kept = [r[1] for r in t.rows if r[3].get("chosen")] + [t.rows[2][2]]
+            t.rows[2][2] = ""
+
+    t = desk(rows, press)
+    a = noting(make(t, put(3, "fish oil"), click(5), put(3, "fish oil"), click(5), *[PLACED] * 3), Selected="Olive")
+    task, _ = asked(a, "add fish oil to the medicines of Olive")
+    assert t.kept == ["Olive", "fish oil"], (t.did, task.history)
+
+
+def test_a_button_the_user_said_not_to_press_is_not_pressed(make):
+    t = desk([("textfield", "Product", ""), ("textfield", "Quantity", ""), ("button", "Add line", "")])
+    a = make(t, put(1, "croissants"), click(3), *[{"done": "The line is filled in."}] * 4)
+    task, questions = asked(a, "fill in a line for croissants but don't add it yet")
+    assert t.did == ["Product=croissants"] and not questions, (t.did, questions)
+
+
+def test_a_double_click_does_not_switch_back(make):
+    t = desk([("checkbox", "Lamp", "not checked", {"form": 0})])
+    asked(make(t, {"steps": [{"do": "double_click", "id": 1}]}, {"done": "The lamp is on."}), "turn on the lamp")
+    assert t.did == ["Lamp"] and t.rows[0][2] == "checked"
+
+
+def test_what_the_page_complains_about_is_passed_on(make):
+    def press(t, e):
+        t.rows = [r for r in t.rows if r[0] != "text"] + [["text", "When must it be ready?", "", {}]]
+
+    t = desk([("textfield", "Product", ""), ("textfield", "Quantity", ""), ("button", "Add line", "")], press)
+    a = make(t, put(1, "rye"), click(3), *[{"done": "The rye loaves were added to the sheet."}] * 4)
+    task, _ = asked(a, "add rye loaves to the sheet")
+    assert task.outcome == "failed" and "When must it be ready?" in task.result, task.result
+
+
+@pytest.mark.parametrize("answer", ["yes", "no"])
+def test_a_form_is_not_left_halfway(make, answer):
+    def press(t, e):
+        if e.label == "Next":
+            t.rows = [["dropdown", "Hold for", "3 days (options: 3 days, 5 days)", {"form": 1}],
+                      ["button", "Check in", "", {"form": 1}], ["button", "Back", "", {"form": 1}]]
+        else:
+            t.rows = [["text", "Parcel added", "", {}]]
+
+    t = desk([("textfield", "Flat", ""), ("textfield", "Name", ""), ("button", "Next", "")], press)
+    a = make(t, put(1, "6"), click(3), *[{"done": "The parcel is checked in."}] * 4)
+    task, questions = asked(a, "check in a parcel for flat 6", answer)
+    assert len(questions) == 1 and 'Press "Check in"' in questions[0], questions
+    assert t.did.count("Check in") == (answer == "yes") and task.outcome == ("done" if answer == "yes" else "failed")
+
+
+def test_filling_in_the_same_again_is_no_dead_end(make):
+    t = desk(ORDER, takes)
+    a = noting(make(t, put(1, "Dunn"), *[put(1, "Dunn")] * 2, *[PLACED] * 4), Handover="We deliver")
+    task, _ = asked(a, "take an order for Dunn, we deliver it")
+    assert t.did.count("Customer=Dunn") == 1 and task.outcome == "done", (t.did, task.result, task.history)
+    assert t.sent == {"Customer": "Dunn", "Handover": "We deliver"}
+
+
+def test_the_form_of_the_other_record_is_filled_in_the_same_way(make):
+    rows = [("button", "Biscuit", "", {"chosen": True, "form": 0}), ("button", "Olive", "", {"chosen": False, "form": 0}),
+            ("textfield", "Medicine", ""), ("textfield", "Dose", ""), ("button", "Add to record", "")]
+
+    def press(t, e):
+        if e.label == "Olive":
+            t.rows[2][2] = t.rows[3][2] = ""
+        if e.label == "Add to record":
+            t.kept = [r[1] for r in t.rows if r[3].get("chosen")] + [t.rows[2][2], t.rows[3][2]]
+            t.rows = [["text", "fish oil was added", "", {}]]
+
+    t = desk(rows, press)
+    a = noting(make(t, put(3, "fish oil"), put(4, "a spoon"), click(5), *[PLACED] * 3), Selected="Olive")
+    task, _ = asked(a, "add a spoon of fish oil to the medicines of Olive")
+    assert t.kept == ["Olive", "fish oil", "a spoon"], (t.did, task.history)
+
+
+def twice(t, e):
+    if e.label == "Add line":
+        t.lines = [*getattr(t, "lines", []), (t.rows[0][2].partition(" (")[0], t.rows[1][2])]
+        t.rows[0][2], t.rows[1][2] = "", ""
+        t.rows.append(["text", f"{t.lines[-1][0]} added", "", {}])
+
+
+def test_the_second_entry_is_not_overwritten_with_the_first(make):
+    t = desk([("textfield", "Product", ""), ("textfield", "Quantity", ""), ("button", "Add line", "")], twice)
+    a = noting(make(t, put(1, "rolls"), put(2, "2"), click(3), put(1, "buns"), put(2, "12"), click(3),
+                    *[{"done": "Both lines were added."}] * 4), Product="rolls", Quantity="2")
+    asked(a, "add 2 rolls and 12 buns to the order")
+    assert t.lines == [("rolls", "2"), ("buns", "12")], t.did
+
+
+@pytest.mark.parametrize("words, button", [("go to the next photo", "Next"), ("show the next month", "Next month"),
+                                           ("open the next chapter", "Next chapter")])
+def test_paging_is_no_unfinished_form(make, words, button):
+    def press(t, e):
+        t.rows = [["text", "Number 2", "", {}], ["button", "Subscribe", "", {"form": 0}], *t.rows[1:]]
+
+    t = desk([("text", "Number 1", ""), ("button", button, "", {"form": 0})], press)
+    task, questions = asked(make(t, click(2), *[{"done": "The next one is shown."}] * 3), words)
+    assert task.outcome == "done" and not questions, (task.result, questions)
+
+
+def wizard(button="Check in"):
+    def press(t, e):
+        if e.label == "Next":
+            t.rows = [["dropdown", "Hold for", "3 days (options: 3 days, 5 days)", {"form": 1}],
+                      ["button", button, "", {"form": 1}]]
+        else:
+            t.sent = (t.rows[0][2].partition(" (")[0], e.label)
+            t.rows = [["text", "Parcel added", "", {}]]
+
+    return desk([("textfield", "Flat", ""), ("textfield", "Name", ""), ("button", "Next", "")], press)
+
+
+def test_the_last_page_is_put_right_too(make):
+    t = wizard()
+    a = noting(make(t, put(1, "6"), click(3), *[{"done": "The parcel is checked in."}] * 4), Hold_for="5 days")
+    asked(a, "check in a parcel for flat 6 and hold it for 5 days")
+    assert t.sent == ("5 days", "Check in"), t.did
+
+
+def test_a_button_that_changed_during_the_question_is_not_pressed(make):
+    t = wizard("Pay $40")
+    a = make(t, put(1, "6"), click(3), *[{"done": "The parcel is checked in."}] * 4)
+    lines = []
+    a.log = lines.append
+    task = a.submit("check in a parcel for flat 6")
+    until(lambda: a.state == "confirming")
+    t.rows[1][1] = "Pay $4000"
+    a.submit("yes")
+    until(lambda: a.state == "confirming" or task.finished.is_set())
+    assert "Pay $4000" not in t.did, t.did
+
+
+def test_a_yes_does_not_skip_the_other_details(make):
+    t = desk(ORDER, takes)
+    real = t.press
+
+    def press(obs, e):
+        t._go(e.label) if e.label == "We deliver" else real(obs, e)
+
+    t.press = press
+    a = noting(make(t, put(1, "Dunn"), click(5), click(5), *[PLACED] * 4), Handover="We deliver", Gift="yes")
+    _, questions = asked(a, "take an order for Dunn, we deliver it, with gift wrap")
+    assert t.sent["Gift wrap"] == "checked" and len(questions) == 1, (t.sent, questions)
+
+
+def test_a_question_elsewhere_after_success_is_no_complaint(make):
+    def press(t, e):
+        t.rows += [["text", "Thanks, we have your message", "", {}], ["text", "How did we do today?", "", {}]]
+
+    t = desk([("textfield", "Name", ""), ("textfield", "Message", ""), ("button", "Leave message", "")], press)
+    a = make(t, put(2, "The bread was great"), click(3), *[{"done": "I left the message."}] * 3)
+    task, _ = asked(a, "leave a message for the shop saying the bread was great")
+    assert task.outcome == "done", task.result
+
+
+def test_the_same_value_again_and_again_ends_soon(make):
+    t = desk([("textfield", "Product", ""), ("textfield", "Quantity", ""), ("button", "Add line", "")])
+    a = make(t, *[put(1, "rye")] * 40)
+    task = a.submit("add rye loaves")
+    until(lambda: a.state != "running" or task.finished.is_set())
+    assert len(a.model.prompts) < 12
+
+
+def test_the_same_form_is_not_sent_twice(make):
+    t = desk([("textfield", "Product", ""), ("textfield", "Quantity", ""), ("button", "Add line", "")], twice)
+    a = noting(make(t, *[put(1, "rolls"), put(2, "9"), click(3)] * 2, *[{"done": "The rolls were added."}] * 4),
+               Product="rolls", Quantity="9")
+    task, _ = asked(a, "add nine rolls to the order")
+    assert t.lines == [("rolls", "9")] and task.outcome == "done", (t.did, task.result, task.history)
+
+
+def test_a_number_from_the_page_is_kept(make):
+    t = desk([("text", "Your room: 214", ""), ("textfield", "Room number", ""), ("textfield", "Problem", ""),
+              ("button", "Send report", "")], lambda t, e: setattr(t, "sent", t.rows[1][2]))
+    a = noting(make(t, put(2, "214"), put(3, "shower is cold"), click(4), *[{"done": "The report was sent."}] * 3))
+    asked(a, "report that the shower in my room is cold")
+    assert t.sent == "214"
+
+
+def test_opening_a_picker_is_no_refusal(make):
+    t = desk([("button", "Date", "")], lambda t, e: t.rows.append(["text", "Select a date", "", {}]))
+    task, _ = asked(make(t, click(1), *[{"done": "It is open."}] * 3), "open the date picker")
+    assert task.outcome == "done", task.result
+
+
+@pytest.mark.parametrize("words", ["fill in flat 6 and continue to the payment page", "put 6 as the flat and go to the next page"])
+def test_a_request_that_ends_at_a_page_is_done_there(make, words):
+    a = make(wizard("Place order"), put(1, "6"), click(3), *[{"done": "The next page is open."}] * 3)
+    task, questions = asked(a, words)
+    assert task.outcome == "done" and not questions, (task.result, questions)
+
+
+def test_a_lookup_is_no_wizard(make):
+    def press(t, e):
+        t.rows += [["text", "Result: 20 pounds", "", {}], ["button", "Order a new card", "", {"form": 1}]]
+
+    t = desk([("textfield", "Card number", ""), ("button", "Check balance", "")], press)
+    a = make(t, put(1, "4417"), click(2), *[{"done": "The balance is 20 pounds."}] * 3)
+    task, questions = asked(a, "check the balance of gift card 4417")
+    assert task.outcome == "done" and not any("not finished" in q for q in questions), (task.result, questions)
+
+
+def test_a_switch_that_was_set_is_not_switched_back(make):
+    t = desk([("checkbox", "Hallway light", "checked", {"form": 0})])
+    asked(noting(make(t, click(1), *[{"done": "The hallway light is now set."}] * 3), Hallway="yes"), "set the hallway light")
+    assert t.did == ["Hallway light"]
+
+
+def grooming(last="Confirm booking"):
+    """Two pages; the last button brings back the first one, empty."""
+    first = [("textfield", "Dog", ""), ("textfield", "Owner", ""), ("radio", "Small", "not checked", {"group": "Size"}),
+             ("radio", "Large", "not checked", {"group": "Size"}), ("button", "Next: treatment", "")]
+
+    def press(t, e):
+        if e.label.startswith("Next"):
+            t.page = [r[2] for r in t.rows]
+            t.rows = [["dropdown", "Treatment", "Please choose (options: Please choose, Full groom)", {"form": 1}],
+                      ["button", last, "", {"form": 1}]]
+        elif e.label == last:
+            t.booked = [*getattr(t, "booked", []), (*t.page[:3], t.rows[0][2].partition(" (")[0])]
+            t.rows = [[r, n, v, {"form": 1, **(x[0] if x else {})}] for r, n, v, *x in first] + [
+                ["text", f"{t.page[0]}, owner {t.page[1]}", "", {}]]
+
+    return desk(first, press)
+
+
+BOOKING = [put(1, "Pickle"), put(2, "Joanne Webb"), click(3), click(5), put(1, "Full groom"), click(2)]
+PICKLE = [("Pickle", "Joanne Webb", "checked", "Full groom")]
+BOOKED = {"done": "The booking for Pickle has been made."}
+FOR_PICKLE = "book in a small dog called Pickle, the owner is Joanne Webb, for a full groom"
+
+
+@pytest.mark.parametrize("again", [click(3), put(1, "Pickle"), put(2, "Joanne Webb")])
+@pytest.mark.parametrize("last", ["Confirm booking", "Put in the book"])
+def test_a_form_that_was_sent_is_not_begun_again(make, again, last):
+    t = grooming(last)
+    task, _ = asked(make(t, *BOOKING, *[again] * 3, *[BOOKED] * 3), FOR_PICKLE)
+    assert t.booked == PICKLE and t.did[-1] == last, (t.did, task.history)
+    if last.startswith("Confirm"):
+        assert task.outcome == "done" and "left out" not in task.result, task.result
+    else:  # nobody can tell what that button does
+        assert "could not confirm" in task.result, task.result
+
+
+def test_the_last_turn_is_for_the_report(make):
+    t = grooming()
+    task, _ = asked(make(t, *BOOKING, click(3), *[BOOKED] * 3, max_turns=7), FOR_PICKLE)
+    assert task.outcome == "done" and t.booked == PICKLE, (task.result, task.history)
+
+
+def test_running_out_of_turns_after_the_booking_says_so(make):
+    t = grooming()
+    task, _ = asked(make(t, *BOOKING, max_turns=6), FOR_PICKLE)
+    assert task.outcome == "failed" and 'pressed "Confirm booking" and the page went on' in task.result, task.result
+    assert t.booked == PICKLE
+
+
+def test_running_out_of_turns_before_the_booking_is_giving_up(make):
+    task, _ = asked(make(grooming(), *BOOKING[:4], max_turns=4), FOR_PICKLE)
+    assert task.outcome == "failed" and task.result.startswith("Gave up"), task.result
+
+
+def test_a_second_entry_may_share_details_with_the_first(make):
+    t = grooming()
+    second = [put(2, "Joanne Webb"), put(1, "Otto"), *BOOKING[1:]]
+    task, _ = asked(make(t, *BOOKING, *second, *[{"done": "Pickle and Otto are booked in."}] * 4),
+                    "book in Pickle and Otto, small dogs, the owner is Joanne Webb, for a full groom")
+    assert t.booked == [*PICKLE, ("Otto", "Joanne Webb", "checked", "Full groom")], (t.did, task.history)
+
+
+def test_two_equal_entries_that_were_asked_for_are_made(make):
+    t = desk([("textfield", "Product", ""), ("textfield", "Quantity", ""), ("button", "Add line", "")], twice)
+    a = make(t, *[put(1, "rolls"), put(2, "9"), click(3)] * 2, *[{"done": "The rolls were added."}] * 4)
+    asked(a, "add nine rolls to the order, and then the same again")
+    assert t.lines == [("rolls", "9")] * 2, t.did
+
+
+def test_a_second_entry_with_many_shared_details_first(make):
+    def press(t, e):
+        t.sent = [*getattr(t, "sent", []), tuple(r[2] for r in t.rows[:4])]
+        for r in t.rows[:4]:
+            r[2] = ""
+        t.rows.append(["text", f"{t.sent[-1][3]}: {t.sent[-1][0]}", "", {}])
+
+    t = desk([("textfield", n, "") for n in ("Owner", "Phone", "Street", "Dog")] + [("button", "Add dog", "")], press)
+    one = [put(1, "Joanne Webb"), put(2, "0113 555"), put(3, "5 Elm Street"), put(4, "Pickle"), click(5)]
+    a = make(t, *one, *one[:3], put(4, "Otto"), click(5), *[{"done": "Pickle and Otto were added."}] * 4)
+    asked(a, "add the dogs Pickle and Otto for Joanne Webb, 0113 555, 5 Elm Street")
+    assert [x[3] for x in t.sent] == ["Pickle", "Otto"], t.did
+
+
+@pytest.mark.parametrize("page", ["list", "reference"])
+def test_the_same_is_not_sent_again_through_another_page(make, page):
+    form = [["textfield", "Product", "", {"form": 1}], ["textfield", "Quantity", "", {"form": 1}],
+            ["button", "Add line", "", {"form": 1}]]
+
+    def press(t, e):
+        if e.label == "Add line":
+            t.sent = [*getattr(t, "sent", []), (t.rows[0][2], t.rows[1][2])]
+            t.rows = [["button", "New line", "", {}], ["text", "rolls x 9" if page == "list" else "PX12", "", {}]]
+        else:
+            t.rows = [[*r[:2], "", r[3]] for r in form]
+
+    t = desk([("button", "New line", "")], press)
+    a = make(t, *[click(1), put(1, "rolls"), put(2, "9"), click(3)] * 2, *[{"done": "The rolls were added."}] * 5)
+    asked(a, "add nine rolls to the order")
+    assert t.sent == [("rolls", "9")], t.did
+
+
+def test_a_form_with_a_default_is_not_sent_again(make):
+    def press(t, e):
+        t.sent = [*getattr(t, "sent", []), (t.rows[0][2], t.rows[1][2])]
+        t.rows[0][2], t.rows[1][2] = "", "1"
+        t.rows.append(["text", "rolls added", "", {}])
+
+    t = desk([("textfield", "Product", ""), ("textfield", "Quantity", "1"), ("button", "Add line", "")], press)
+    a = make(t, put(1, "rolls"), put(2, "9"), click(3), put(1, "rolls"), click(3), click(3),
+             *[{"done": "The rolls were added."}] * 5)
+    asked(a, "add nine rolls to the order")
+    assert t.sent == [("rolls", "9")], t.did
+
+
+def test_a_lookup_does_not_keep_the_number_from_the_next_form(make):
+    def press(t, e):
+        if e.label == "Look up":
+            t.rows[0][2] = ""
+            t.rows.append(["text", "Card 4417: Dunn, active", "", {}])
+        else:
+            t.sent = (t.rows[2][2], t.rows[3][2])
+
+    t = desk([("textfield", "Card number", ""), ("button", "Look up", ""), ("textfield", "Card number", "", {"form": 2}),
+              ("textfield", "Months", "", {"form": 2}), ("button", "Renew card", "", {"form": 2})], press)
+    t.set_text = lambda obs, e, text: (t._go(text), t.rows[e.el - 1].__setitem__(2, text))
+    a = make(t, put(1, "4417"), click(2), put(3, "4417"), put(4, "12"), click(5), *[{"done": "The card was renewed."}] * 4)
+    asked(a, "look up card 4417 and renew it for 12 months")
+    assert t.sent == ("4417", "12"), t.did
+
+
+@pytest.mark.parametrize("then", ["please enter it once more", "I deleted that line, put it in for me after all"])
+def test_new_words_after_sending_are_not_ignored(make, then):
+    t = desk([("textfield", "Product", ""), ("textfield", "Quantity", ""), ("button", "Add line", "")], twice)
+    hold = {"done": "The rolls were added."}
+    a = make(t, put(1, "rolls"), put(2, "9"), click(3), slow, put(1, "rolls"), put(2, "9"), *[hold] * 5)
+    task = a.submit("add nine rolls to the order")
+    until(lambda: getattr(t, "lines", None) and len(a.model.prompts) == 4)
+    a.submit(then)
+    until(lambda: t.did.count("Product=rolls") == 2)
+    a.submit("stop")
+    until(task.finished.is_set)
+
+
+@pytest.mark.parametrize("undo", ["Undo", "Remove line"])
+def test_an_entry_that_was_undone_was_not_made(make, undo):
+    t = desk([("textfield", "Product", ""), ("textfield", "Quantity", ""), ("button", "Add line", ""),
+              ("button", undo, "")], lambda t, e: twice(t, e) if e.label == "Add line" else t.rows.pop())
+    a = make(t, put(1, "rolls"), put(2, "9"), click(3), click(4), max_turns=4)
+    task, _ = asked(a, "add nine rolls to the order")
+    assert task.result.startswith("Gave up"), task.result
+
+
+def test_the_next_page_may_ask_for_the_same(make):
+    """Delivery and billing address, with a button that does not say that it leads on."""
+    def press(t, e):
+        t.sent = [*getattr(t, "sent", []), (e.label, t.rows[0][2], t.rows[1][2])]
+        t.rows = [["textfield", "Street", "", {"form": 1}], ["textfield", "Town", "", {"form": 1}],
+                  ["button", "Save billing address", "", {"form": 1}], ["text", "Delivery to 5 Elm Street", "", {}]]
+
+    t = desk([("textfield", "Street", ""), ("textfield", "Town", ""), ("button", "Use this address", "")], press)
+    page = [put(1, "5 Elm Street"), put(2, "Leeds"), click(3)]
+    a = make(t, *page, *page, *[{"done": "Both addresses are set."}] * 4)
+    asked(a, "set my delivery and billing address to 5 Elm Street, Leeds")
+    assert t.sent == [(b, "5 Elm Street", "Leeds") for b in ("Use this address", "Save billing address")], t.did
+
+
+def contacts(last="Save contact", keeps=False, says="{} was added", fields=("Name", "Town"), review=True):
+    """Name and town, perhaps a page that only shows them, and back to the empty form."""
+    def press(t, e):
+        if e.label == "Next":
+            t.now = [r[2] for r in t.rows[:2]]
+            t.rows = [["text", f"{t.now[0]}, {t.now[1]}", "", {"form": 1}], ["button", last, "", {"form": 1}]]
+        elif e.label == last:
+            t.now = t.now if review else [r[2] for r in t.rows[:2]]
+            t.sent = [*getattr(t, "sent", []), tuple(t.now)]
+            t.rows = [["textfield", fields[0], "", {"form": 1}],
+                      ["textfield", fields[1], t.now[1] if keeps else "", {"form": 1}],
+                      ["button", "Next" if review else last, "", {"form": 1}], ["text", says.format(t.now[0]), "", {}]]
+
+    t = desk([("textfield", n, "") for n in fields] + [("button", "Next" if review else last, "")], press)
+    t.set_text = lambda obs, e, text: (t._go(f"{e.label}={text}"), t.rows[e.el - 1].__setitem__(2, text))
+    return t
+
+
+JOANNE = [put(1, "Joanne Webb"), put(2, "Leeds"), click(3)]
+ADDED_HER = [{"done": "Joanne Webb was added."}] * 5
+
+
+@pytest.mark.parametrize("last", ["Save contact", "Add contact", "Finish"])
+def test_a_form_with_a_page_to_check_is_not_sent_twice(make, last):
+    t = contacts(last)
+    task, _ = asked(make(t, *[*JOANNE, click(2)] * 2, *ADDED_HER), "add the contact Joanne Webb from Leeds")
+    assert t.sent == [("Joanne Webb", "Leeds")], (t.did, task.history)
+
+
+@pytest.mark.parametrize("again", [[put(1, "Joanne Webb"), click(3)], JOANNE,
+                                   [put(1, "Joanne"), *JOANNE]])
+@pytest.mark.parametrize("keeps", [True, False])
+def test_the_same_contact_is_not_sent_twice(make, again, keeps):
+    t = contacts("Add contact", keeps, review=False)
+    task, _ = asked(make(t, *JOANNE, *again, *ADDED_HER), "add the contact Joanne Webb from Leeds")
+    assert t.sent == [("Joanne Webb", "Leeds")], (t.did, task.history)
+
+
+def test_two_fields_of_one_name(make):
+    t = contacts("Add guests", fields=("Name", "Name"), review=False)
+    guests = [put(1, "Anna Dunn"), put(2, "Ben Dunn"), click(3)]
+    asked(make(t, *guests * 2, *[{"done": "The guests were added."}] * 5), "add the guests Anna Dunn and Ben Dunn")
+    assert t.sent == [("Anna Dunn", "Ben Dunn")], t.did
+
+
+def test_a_default_that_is_typed_again_makes_no_other_entry(make):
+    def press(t, e):
+        t.sent = [*getattr(t, "sent", []), (t.rows[0][2], t.rows[1][2])]
+        t.rows[0][2], t.rows[1][2] = "", "1"
+        t.rows.append(["text", "rolls added", "", {}])
+
+    t = desk([("textfield", "Product", ""), ("textfield", "Quantity", "1"), ("button", "Add line", "")], press)
+    task, _ = asked(make(t, *[put(1, "rolls"), put(2, "1"), click(3)] * 2, *[{"done": "The rolls were added."}] * 5),
+                    "add one bag of rolls to the order")
+    assert t.sent == [("rolls", "1")] and task.outcome == "done", (t.did, task.result)
+
+
+@pytest.mark.parametrize("says", ["Could not add {}, the server is busy", "No room is free for {}"])
+def test_a_failure_that_names_the_entry_is_no_success(make, says):
+    t = contacts("Add contact", says=says, review=False)
+    task, _ = asked(make(t, *JOANNE, max_turns=3), "add the contact Joanne Webb from Leeds")
+    assert task.result.startswith("Gave up"), task.result
+
+
+def test_looking_at_the_list_makes_no_other_entry(make):
+    form = [["textfield", "Name", "", {"form": 1}], ["textfield", "Town", "", {"form": 1}],
+            ["button", "Add contact", "", {"form": 1}], ["button", "Manage contacts", "", {}]]
+
+    def press(t, e):
+        if e.label == "Add contact":
+            t.sent = [*getattr(t, "sent", []), (t.rows[0][2], t.rows[1][2])]
+        t.rows = [["button", "New contact", "", {}], ["text", "Joanne Webb", "", {}]] if e.label.startswith("Manage") else [
+            [*r[:2], "", r[3]] for r in form]
+
+    t = desk([tuple(r) for r in form], press)
+    asked(make(t, *JOANNE, click(4), click(1), *JOANNE, *ADDED_HER), "add the contact Joanne Webb from Leeds")
+    assert t.sent == [("Joanne Webb", "Leeds")], t.did
+
+
+@pytest.mark.parametrize("how", ["Continue", "Next contact", "return"])
+def test_whatever_sent_it_it_is_not_sent_twice(make, how):
+    t = contacts("Add contact" if how == "return" else how, review=False)
+    sends = {"left": "x", "steps": [{"do": "key", "text": "Return"}]} if how == "return" else click(3)
+
+    def key(combo):
+        t._go(combo)
+        t.press(None, t.observe().elements[2])
+
+    t.key = key
+    a = make(t, *JOANNE[:2], sends, *JOANNE, click(3), *ADDED_HER)
+    asked(a, "add the contact Joanne Webb from Leeds")
+    assert t.sent == [("Joanne Webb", "Leeds")], t.did
+
+
+def test_a_default_that_was_right_makes_no_other_entry(make):
+    t = contacts("Add contact", keeps=True, review=False)
+    t.rows[1][2] = "Leeds"
+    asked(make(t, *[put(1, "Joanne Webb"), click(3)] * 3, *ADDED_HER), "add the contact Joanne Webb from Leeds")
+    assert t.sent == [("Joanne Webb", "Leeds")], t.did
+
+
+@pytest.mark.parametrize("says", ["{}: phone must have 7 digits", "Please enter a valid phone for {}", "York is full, {}"])
+def test_a_refusal_that_empties_the_form_lets_it_be_filled_in_again(make, says):
+    t = contacts("Add contact", says=says, review=False)
+    asked(make(t, *JOANNE, *JOANNE[:2], *ADDED_HER), "add the contact Joanne Webb from Leeds")
+    assert t.did.count("Name=Joanne Webb") == 2 and t.did.count("Town=Leeds") == 2, t.did
+
+
+def test_what_was_taken_at_the_second_try_is_not_sent_twice(make):
+    """The first try is refused for one detail only, so the other one is older."""
+    def press(t, e):
+        if t.rows[1][2] == "York":
+            t.rows = [*t.rows[:3], ["text", "York is full", "", {}]]
+        else:
+            t.sent = [*getattr(t, "sent", []), (t.rows[0][2], t.rows[1][2])]
+            t.rows = [[*r[:2], "", r[3]] for r in t.rows[:3]] + [["text", "Joanne Webb was added", "", {}]]
+
+    t = desk([("textfield", "Name", ""), ("textfield", "Town", ""), ("button", "Add", "")], press)
+    asked(make(t, put(1, "Joanne Webb"), put(2, "York"), click(3), put(2, "Leeds"), click(3), *JOANNE, *ADDED_HER),
+          "add Joanne Webb to the course in York, or in Leeds if that is full")
+    assert t.sent == [("Joanne Webb", "Leeds")], t.did

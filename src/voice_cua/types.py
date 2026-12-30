@@ -31,6 +31,8 @@ class Element:
     hint: str = ""  # the example in an empty field; only for the rules, the model does not see it
     chosen: bool | None = None  # whether a button is the pressed one of several, if the app says so
     group: str = ""  # the name of the group it is in; only for the rules
+    form: int = 0  # which form of the page it is in, 0 if not known; only for the rules
+    submits: bool = False  # whether a button is the one that a real form is sent with; only for the rules
 
     @property
     def interactive(self) -> bool:

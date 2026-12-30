@@ -69,6 +69,10 @@ class LocalModel:
         """How much likelier the one-word reply `a` is than `b`, as a log ratio. Costs one step and no output."""
         return self._submit(self._prefers, system, user, a, b, cancel)
 
+    def note_down(self, system: str, user: str, schema: dict, cancel: threading.Event | None = None) -> dict:
+        """What a request says about each field of a form (see `details`)."""
+        return self.decide(system, user, schema, max_tokens=700, cancel=cancel)
+
     def warm_up(self, system: str, schema: dict) -> None:
         """Compile kernels and build the grammar and prompt caches, so the first command is not slow."""
         from PIL import Image
@@ -250,7 +254,7 @@ class LocalModel:
         lm(mx.array([ids]), cache=cache, position_ids=mx.broadcast_to(mx.arange(n)[None, None], (3, 1, n)),
            rope_deltas=mx.zeros((1, 1), mx.int32))
         mx.eval([c.state for c in cache])
-        self._prefixes = {system: (ids, cache)}  # one prompt is in use at a time
+        self._prefixes = {**dict(list(self._prefixes.items())[-1:]), system: (ids, cache)}  # two are in use at a time
         return self._prefixes[system]
 
 

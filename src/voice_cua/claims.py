@@ -1001,6 +1001,61 @@ def left_open(obs: Observation, filled: dict[str, str], request: str, known: set
     return next(reversed([k for k in filled if k in {obs.elements[n].label for n in at}])) if left else None
 
 
+_ONE_FIELD = _re(r"^\W*(please |just |can you |could you )*(type|enter|put|write|fill in|fill)\b.{1,80}"
+                 r"\b(field|box|boxes|fields)\b|\bnothing (more|else)\b|\bjust (type|enter|fill in|put)\b")
+
+
+def only_fills(request: str) -> bool:
+    """Whether only fields are to be filled in: "type Ana in the name field"."""
+    return bool(_ONE_FIELD.search(request) or _FILL_ONLY.search(_plainly(request)))
+
+
+def forbids(texts: list[str], label: str) -> bool:
+    """Whether the user said not to press this one, or not yet: "don't add it yet" for "Add line". "Before you save,
+    set the color" is an order of steps, and "don't add the postage" is about something else."""
+    if not (m := re.match(r"\W*([a-z]+)", label, re.I)):
+        return False
+    word = re.escape(m[1])
+    request = next((t for t in reversed(texts) if re.search(rf"\b{word}", t, re.I)), "")
+    end = r"\W*(?:$|[.,;!]|yet\b|until i\b|for now\b|but\b|though\b|i\b)"
+    told = re.search(r"\b(says?|saying|that|tell|message|note|text|comment|email|reminder)\b", request, re.I)
+    if told:
+        request = request[:told.start()]  # the rest may be what to write
+    for no in re.finditer(rf"\b(?:do not|don['’]?t|without|hold off(?: on)?)(?: \w+)? {word}(?:ing)?"
+                          rf"(?: (?:it|this|that|them|anything|(?:the|this|that) (?P<what>\w+)))?{end}", request, re.I):
+        if not no["what"] or re.search(rf"\b{re.escape(no['what'])}\b", label, re.I):
+            return True
+    if re.search(rf"\b(?:leave|keep) (?:it|that|this|them|the \w+) (?:open |ready )?for me to {word}\b", request, re.I):
+        return True
+    mine = re.search(rf"\bi['’]?(?:ll| will) (?:press |click |do the )?{word}(?: (?:it|this|that|them))?"
+                     rf"(?:{end}| (?:myself|later|once|when|after)\b)", request, re.I)
+    return bool(mine)
+
+
+def remarked(obs: Observation, filled: dict[str, str]) -> bool:
+    """Whether the page seems to keep the fields by itself, or to have kept them already."""
+    at = _still_there(obs, filled)
+    return not at or _remarked(obs, at, filled)
+
+
+def complaint(before: Observation, after: Observation, filled: dict[str, str]) -> str:
+    """What a page says about a form that it did not accept."""
+    return next(iter(_complaints(before, after, filled)), "")
+
+
+def _complaints(before: Observation, after: Observation, filled: dict[str, str]) -> list[str]:
+    """What is wrong with a form. A question such as "When must it be ready?" is one only right beside the fields, and
+    not when something else says that it went well."""
+    texts = [e for e in _new(before, after) if not e.interactive]
+    fields = [e for e in after.elements if e.editable and e.label in filled]
+    form = {e.form for e in fields} - {0}
+    part = [e.frame for e in after.elements if e.form in form] or [e.frame for e in fields]
+    well = any(_tells(e.label) or _WENT_WELL.search(e.label) for e in texts)
+    top, end = min((y for _, y, _, _ in part), default=0) - 40, max((y + h for _, y, _, h in part), default=-1) + 40
+    return [e.label for e in texts if _FORM_ERROR.search(e.label)
+            or not well and fields and _ASKS_BACK.match(e.label) and top <= e.frame[1] <= end]
+
+
 def reports_kept(before: Observation, after: Observation) -> bool:
     """Whether a new text on screen speaks of something being saved or added."""
     return any(_tells(f"{e.label} {e.value}") for e in _new(before, after)
@@ -1010,13 +1065,15 @@ def reports_kept(before: Observation, after: Observation) -> bool:
 def refused(before: Observation, after: Observation, filled: dict[str, str]) -> bool:
     """Whether a form was visibly not accepted: it says what is wrong with it, and it still holds what was filled in."""
     now = {e.label: e.value for e in after.elements if e.editable}
-    return all(now.get(k) == v for k, v in filled.items()) and any(
-        _FORM_ERROR.search(e.label) for e in _new(before, after) if not e.interactive)
+    return all(now.get(k) == v for k, v in filled.items()) and bool(_complaints(before, after, filled))
 
 
 _FORM_ERROR = _re(r"\b(required|blank|empty|invalid|not valid|must|please (enter|choose|select|fill|give|add)|"
                   r"missing)\b|"
-                  r"^\W*(enter|choose|select|pick|fill in|give) (a|an|the|your|this|it)\b")
+                  r"^\W*(enter|choose|select|pick|fill in|give|say) (a|an|the|your|this|it|how|when|which|what|"
+                  r"who|where)\b")
+_ASKS_BACK = _re(r"\W*(who|what|when|where|which|how)\b[^.!?]{3,80}\?\W*$")
+_WENT_WELL = _re(r"\b(thanks|thank you|done|sent|applied|success\w*|received|confirmed|all set|we have your)\b")
 # "Add 15 and 27" and "add 45 minutes to 10:30" are sums.
 _SUM = _re(r"\badd (a )?\d[\d.,:]*( ?%| [a-z]+){0,3} (and|to) \d")
 

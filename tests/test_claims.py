@@ -284,3 +284,40 @@ def test_these_words_are_no_booking(text):
                                   "Your table has been reserved for Friday at 7 pm", "Reserved for Carter, 6 people"])
 def test_these_words_are_a_booking(text):
     assert run(screen("button Reserve"), "Reserve", screen(text, "button Home")).taken == {"buy": 1}
+
+
+@pytest.mark.parametrize("request_, label, no", [
+    ("Fill in a new line. Don't add it yet though, I need to check", "Add line", True),
+    ("Leave it for me to add", "Add to record", True),
+    ("Get it ready, I'll press enrol myself", "Enrol", True),
+    ("Leave it there and I'll press enrol myself once she's confirmed", "Enrol", True),
+    ("Fill in the form without sending it", "Send", True),
+    ("Add it, but don't add any sugar", "Add to list", False),
+    ("Don't forget to add milk", "Add", False),
+    ("Don't add milk, add eggs", "Add", False),
+    ("Add a line for scones", "Add line", False),
+    ("put 0123 as the phone number before you save it", "Save", False),
+    ("add rye loaves, but before you save, set the quantity to 3", "Save", False),
+    ("don't save it until you have changed the title", "Save", False),
+    ("add an order for Dunn, but don't add the postage", "Add order", False),
+    ("fill it in but don't add the order yet", "Add order", True),
+    ("add a note that says I will add the photos later", "Add note", False),
+    ("add a task for me to add captions to the video", "Add task", False),
+    ("message Tom: don't send it yet", "Send message", False),
+    ("send Kim a message that I'll send it tomorrow", "Send", False)])
+def test_buttons_the_user_said_not_to_press(request_, label, no):
+    assert claims.forbids([request_], label) == no
+
+
+def test_what_the_user_said_last_counts():
+    first = "Fill in the line but don't add it yet"
+    assert claims.forbids([first, "and make it twelve"], "Add line")
+    assert not claims.forbids([first, "ok, add it now"], "Add line")
+
+
+@pytest.mark.parametrize("words, only", [
+    ("type Ana Ruiz in the name field", True), ("fill in the first two boxes with Ana and ana@site.com", True),
+    ("put Ana on the list, nothing more", True), ("add a line for rye loaves", False),
+    ("sign up Henrik for Italian", False)])
+def test_requests_only_to_fill_in_fields(words, only):
+    assert claims.only_fills(words) == only

@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from . import claims, people, safety, seats, speech, whens
+from . import claims, details, people, safety, seats, speech, whens
 from .actions import (
     EXAMPLES,
     NEEDED,
@@ -70,9 +70,27 @@ class Task:
     kept: set[tuple[str, str]] = field(default_factory=set)  # everything that was filled in at such a moment
     last_by: str = ""  # the button that was pressed then
     again_by: str = ""  # that button, once the same form is filled in with something else that was asked for
+    entry: dict[str, str] = field(default_factory=dict)  # what was filled in and chosen for it, over all its pages
+    shapes: set[frozenset] = field(default_factory=set)  # and the fields and buttons that those pages had
+    typed: set[tuple[str, str]] = field(default_factory=set)  # everything filled in for it, also what was replaced
+    pairs: set[tuple[str, str]] = field(default_factory=set)  # the same, of all entries that were sent
+    sent_as: set[frozenset] = field(default_factory=set)  # and the pages of those
+    sent_by: list[str] = field(default_factory=list)  # and the buttons that sent them
+    closed: dict[str, str] = field(default_factory=dict)  # the entry that was sent, if the page shows that it took it
+    closed_by: str = ""  # and the button that sent it
+    ways: set[str] = field(default_factory=set)  # buttons pressed with nothing filled in, such as "Edit" of a row
+    presses: int = 0  # how often something was pressed that may have taken what was filled in
+    first: dict[tuple[str, str], int] = field(default_factory=dict)  # when each detail was first there at such a time
+    latest: dict[tuple[str, str], int] = field(default_factory=dict)  # and when it last was
+    over: bool = False  # it began to fill in the same form again after that
     offered: bool = False  # the user was asked whether to press the button that keeps it
     had: set[str] = field(default_factory=set)  # the fields among them that held something before
     sent: bool = False  # something was pressed that may have kept what was filled in, or the user was asked about it
+    noted: dict[str, dict] = field(default_factory=dict)  # form -> what the request says about each of its fields
+    righted: set[tuple[str, str]] = field(default_factory=set)  # details that were put right once
+    refusal: tuple[str, str] = ("", "")  # the button that the page did not accept, and what it said about it
+    settled: dict[tuple, bool] = field(default_factory=dict)  # a detail in doubt -> whether it stays as it is
+    midway: set[str] | None = None  # after "Next": the buttons that were on the page before it
     turned_down: set[str] = field(default_factory=set)  # buttons for which the screen said that something is missing
     approved: str = ""  # the button that the user just agreed to
     miscounts: int = 0  # steps held back because the number of people was not the one asked for
@@ -107,6 +125,13 @@ class Task:
     first_action_s: float | None = None
     model_s: float = 0.0
     finished: threading.Event = field(default_factory=threading.Event)
+
+    def fresh_words(self) -> None:
+        """The user said something else, so what was found out about the form no longer holds."""
+        self.righted.clear()
+        self.settled.clear()
+        self.refusal, self.midway = ("", ""), None
+        self.closed, self.over = {}, False
 
     @property
     def words(self) -> str:
@@ -201,6 +226,7 @@ class Agent:
                 self.task.added.append(text)
                 self.task.held = ""  # the user may have done it, or want something else now
                 self.task.filled.clear()
+                self.task.fresh_words()
                 if did:
                     self.task.record.count(did)
                 else:
@@ -216,6 +242,7 @@ class Agent:
                 self.task.added.append(text)
                 self.task.held = ""  # the user may have done it, or want something else now
                 self.task.filled.clear()
+                self.task.fresh_words()
                 self.task.since = 0
             if self._pause_why == "takeover":  # the user may have done it
                 self.task.record.maybe |= self.task.missing
@@ -362,10 +389,12 @@ class Agent:
         return obs
 
     def _turn(self, task: Task) -> None:
-        if task.turns >= self.max_turns:
+        # When it had begun to do the same again, only the report is missing.
+        last = task.turns == self.max_turns and task.over and self._all_sent(task)
+        if task.turns >= self.max_turns and not last:
             with self._cv:
                 self._check()
-                self._finish_locked("failed", f"Gave up after {task.turns} turns.")
+                self._finish_locked("failed", self._gave_up(task))
             return
         task.turns += 1
         obs = self._settle()
@@ -422,7 +451,7 @@ class Agent:
             # One step that is not called for may just be a wrong idea; several in a row mean nothing is left to do.
             tries = 3 if _PARTS.search(task.words) else 2
             closing = len(task.left_out) >= tries or task.drops >= MAX_DROPS
-            rules = closing_schema() if closing else schema(ids, editable, allowed, look, task.may_ask)
+            rules = closing_schema() if closing or last else schema(ids, editable, allowed, look, task.may_ask)
             out = self.model.decide(self.system, prompt, rules, image=image, cancel=self._cancel)
         except ValueError:  # the reply ran past the length limit
             task.rejected += 1
@@ -450,7 +479,11 @@ class Agent:
                 task.left_out.clear()  # it may take another step after all
                 task.drops = 0
                 return
-            if self._only_filled_in(task, out["done"]):
+            if (task.filled or task.unsaved) and not self._sent_before(task) and self._wrong_in_form(task, obs):
+                return
+            if self._not_through(task, obs, out["done"]):
+                return
+            if self._only_filled_in(task, obs, out["done"]):
                 if button := self._unpressed(task, obs, out["done"]):
                     return self._offer(task, obs, button, out["done"])
                 if self._may_be_lost(task, out["done"]):
@@ -532,7 +565,7 @@ class Agent:
         if numbers := unsupported_numbers(out["done"], seen):  # never report an invented figure
             return f"{', '.join(numbers)} is not on screen. Find the real answer, scrolling if needed"
         asked = _QUESTION.search(task.words)  # an answer can be on screen whatever the last step did
-        if asked or _repeated(task):
+        if asked or _repeated(task) or task.over and self._all_sent(task):
             return None
         if task.last_useless and (task.last_kind not in ("key", "link") or not task.effects):
             return "the last action changed nothing. Try another way, such as scrolling to find the right control"
@@ -544,6 +577,190 @@ class Agent:
         kept = {c for c in controls if c in _controls(obs)}
         return (app, url, window) == (obs.app, obs.url, obs.window) and len(kept) * 10 >= len(controls) * 8
 
+    def _amiss(self, task: Task, obs: Observation, at: Element | None) -> list[tuple[details.Row, str]]:
+        """What a form does not say as the user asked for it, with what it should say."""
+        note = getattr(self.model, "note_down", None)
+        rows = details.form(obs, at)
+        if note is None or not rows or len(rows) > details.MAX_ROWS or task.took_over or safety.only_asks(
+                "" if task.added else task.request):
+            return []
+        request = " ".join([task.request, *(f"Then: {a}" for a in task.added)])
+        ask, rules = details.blank_form(rows, request)
+        if ask not in task.noted:
+            t0 = time.monotonic()
+            try:
+                task.noted[ask] = note(details.SYSTEM, ask, rules, cancel=self._cancel)
+            except ValueError:  # the reply ran past the length limit
+                task.noted[ask] = {}
+            task.model_s += time.monotonic() - t0
+            self._check()
+            self._write_trace(task, ask, task.noted[ask], time.monotonic() - t0)
+        said, found = task.noted[ask], []
+        for r, want in details.amiss(rows, said, request):
+            if r.kind == "switch" and _used(task, r.at[0]):
+                continue  # it was set on purpose
+            if details.in_doubt(r, want, request, again=bool(task.kept)):
+                if task.kept:
+                    continue  # the request is about more than one, and this may be the other one
+                if (key := (r.label, r.value, want)) not in task.settled:
+                    task.settled[key] = self._keeps(r, want, request)
+                    self._check()
+                if task.settled[key]:
+                    continue
+            found.append((r, want))
+        return found + [(r, "") for r in rows if r.kind == "text" and r.label in task.filled
+                        and r.label not in task.had and task.filled[r.label] == r.value
+                        and details.made_up(r.value)]
+
+    def _wrong_in_form(self, task: Task, obs: Observation) -> bool:
+        """Correct a form that was filled in and is still open, before the task is reported as finished."""
+        touched = {*task.filled, *task.unsaved}
+        at = next((o for o in obs.elements if o.interactive and o.label in touched), None)
+        amiss = [x for x in self._amiss(task, obs, at) if (x[0].label, x[1]) not in task.righted] if at else []
+        for r, want in amiss:
+            if (obs := self._correct(task, obs, r, want)) is None:
+                break
+            if lost := self._lost(task, obs):
+                self._refill(task, obs, lost)
+                break  # the rest is looked at again
+        return bool(amiss)
+
+    def _keeps(self, r: details.Row, want: str, request: str) -> bool:
+        """Whether what the form says fits the request better after all. Asked both ways: "A" has it easier."""
+        now, other = (self.model.prefers(details.SYSTEM, details.either(r, want, request, swapped), "B", "A",
+                                         cancel=self._cancel) for swapped in (False, True))
+        return now - other <= 0
+
+    def _put_right(self, task: Task, obs: Observation, button: Element) -> tuple[Observation, Element] | None:
+        """Correct the form before a button takes it. None if the screen has to be looked at again first."""
+        amiss = self._amiss(task, obs, button)
+        if not amiss:
+            return obs, button
+        amiss.sort(key=lambda x: x[0].at[0].form == button.form)  # which record it is about comes before the form
+        for r, want in amiss:
+            if (r.label, want) in task.righted and not want:
+                continue  # it seems to be needed
+            if (r.label, want) in task.righted:
+                question = (f'{r.label[:60]} is "{r.value[:40]}", but I understood "{want[:40]}". '
+                            f'Press "{button.label[:40]}" anyway')
+                if self._confirm(task, question, button.frame):
+                    was, obs = obs, self._return_to(obs)
+                    if not _still(was, obs, button, None)[1]:
+                        task.history.append(f'"{button.label[:60]}"{_HELD}the screen changed. Look at it again')
+                        return None
+                    task.approved, button = button.label, _rematch(button, obs)
+                    continue  # there may be more to put right
+                with self._cv:
+                    if self.task is task:
+                        self._finish_locked("declined", f'OK, I did not press "{button.label[:60]}".')
+                raise Stopped("declined")
+            obs = self._correct(task, obs, r, want)
+            if obs is None:
+                return None
+            again = _rematch(button, obs)
+            if again is None:
+                task.history.append(f'"{button.label[:60]}"{_HELD}the screen changed. Check the form and finish it')
+                return None
+            button = again
+            if lost := self._lost(task, obs):
+                if (obs := self._refill(task, obs, lost)) is None or (again := _rematch(button, obs)) is None:
+                    return None
+                task.righted &= {(r.label, want)}  # the other details start over with the empty form
+                return self._put_right(task, obs, again)
+        return obs, button
+
+    def _all_sent(self, task: Task) -> bool:
+        """Whether the last form was taken, with every step done that the user asked for, and nothing else begun."""
+        return bool(task.closed) and not (
+            self._differs(task) or task.missing or task.unclear or task.unsaved or task.took_over
+            or task.midway is not None or task.refusal[0] or task.record.short(task.owed))
+
+    def _gave_up(self, task: Task) -> str:
+        if self._all_sent(task):
+            return (f'I pressed "{task.closed_by[:60]}" and the page went on, but I could not tell whether '
+                    "everything is done. Please check before trying again.")
+        return f"Gave up after {task.turns} turns."
+
+    def _starts_over(self, task: Task, obs: Observation, step: dict, e: Element | None) -> bool:
+        """Whether this fills in a form again that was sent and came back empty, as small models do when nothing is
+        left to do."""
+        if e is None or not task.closed or self._differs(task) or task.took_over or _MORE.search(task.words):
+            return False
+        if _shape(obs, e) not in task.sent_as or any(
+                o.form == e.form and o.editable and not _BLANK.match(o.value) and " (options: " not in o.value
+                and (o.label, o.value.lower()) not in task.pairs and not _COUNTER.fullmatch(o.value)
+                for o in obs.elements):
+            return False  # another form, or one that is about something else
+        if step["do"] == "fill":
+            text = step["text"].strip().lower()
+            same = (_BLANK.match(e.value) or e.value.lower() == text) and (e.label, text) in task.pairs
+        elif step["do"] == "click" and e.role in _SWITCHES:
+            same = e.value != "checked" and (e.label, "yes") in task.pairs
+        else:
+            same = step["do"] == "click" and task.over and details.is_final(e) and not task.filled  # it is empty
+        return bool(same) and self._all_said(task)
+
+    def _all_said(self, task: Task) -> bool:
+        """Whether the request asks for nothing beyond the entry that was sent. Asked both ways: "A" has it easier."""
+        key = ("all said", task.words, tuple(task.closed.items()))
+        if key not in task.settled:
+            t0 = time.monotonic()
+            a, b = (self.model.prefers(details.CHECKS, details.anything_else(task.words, task.closed, swapped),
+                                       "A", "B", cancel=self._cancel) for swapped in (False, True))
+            task.settled[key] = a - b > details.SURE
+            task.model_s += time.monotonic() - t0
+            self._check()
+        return task.settled[key]
+
+    def _differs(self, task: Task) -> bool:
+        """Whether what is filled in now is another entry than those that were sent."""
+        return any((k, v.lower()) not in task.pairs and (
+            v != "yes" or re.search(rf"\b{re.escape(k)}\b", task.words, re.I)) for k, v in task.entry.items())
+
+    def _another(self, task: Task) -> bool:
+        """Whether an earlier page of this form was filled in for something else that the user named, such as a second
+        dog, since the last time that this page was sent."""
+        since = min((task.latest.get((k, v.lower()), 0) for k, v in task.filled.items()), default=0)
+        return any(n > since and k not in task.filled
+                   and any(k2 == k and v2 != v and m <= since for (k2, v2), m in task.first.items())
+                   and re.search(rf"\b{re.escape(v)}\b", task.words, re.I) for (k, v), n in task.first.items())
+
+    def _sent_before(self, task: Task) -> bool:
+        """Whether the form was taken, came back empty and was filled in with the very same again."""
+        return bool(task.filled) and all((k, v.lower()) in task.kept for k, v in task.filled.items()) and not (
+            _MORE.search(task.words) or self._another(task))
+
+    def _lost(self, task: Task, obs: Observation) -> dict[str, str]:
+        """What was filled in and is gone, as another record brings up a form of its own."""
+        return {k: v for k, v in task.filled.items() if not any(o.label == k and o.value == v for o in obs.elements)}
+
+    def _refill(self, task: Task, obs: Observation, lost: dict[str, str]) -> Observation | None:
+        """Fill the same in again. None if that did not work."""
+        for label, value in lost.items():
+            task.filled.pop(label, None)
+            at = [o for o in obs.elements if o.label == label and o.editable and o.enabled]
+            text = value.partition(" (options: ")[0].strip()
+            if len(at) == 1:
+                obs = self._act(task, obs, {"do": "fill", "text": text}, at[0])
+            if len(at) != 1 or not any(o.label == label and o.value.partition(" (options: ")[0].strip() == text
+                                       for o in obs.elements):
+                task.history.append(f'the screen changed and "{label[:60]}" is empty. Check the form and finish it')
+                return None
+        return obs
+
+    def _correct(self, task: Task, obs: Observation, r: details.Row, want: str) -> Observation | None:
+        """Set one detail as the user asked for it. None if that did not work."""
+        task.righted.add((r.label, want))
+        at, step = details.step(r, want)
+        now = _rematch(at, obs) or at
+        self.log(f'  put right: {r.label} was "{r.value}"')
+        after = self._act(task, obs, step, now)
+        if not details.shows(after, r, want):
+            should = f'should be "{want[:60]}", as the user asked' if want else "was not said by the user"
+            task.history.append(f'"{r.label[:60]}" {should}. Set it before going on')
+            return None
+        return after
+
     def _still_held(self, task: Task, obs: Observation, report: str) -> str | None:
         """Whether the button that had to wait for a correction was never pressed after it."""
         if claims.hands_off(task.words) or any(claims.barred(t) for t in [task.request, *task.added]) or (
@@ -554,12 +771,14 @@ class Agent:
             return None
         return f'"{task.held}" had to wait and was not pressed since, so nothing is saved yet. Press it now'
 
-    def _only_filled_in(self, task: Task, report: str) -> bool:
+    def _only_filled_in(self, task: Task, obs: Observation, report: str) -> bool:
         """Whether nothing was pressed that may have kept what was filled in, although the user wanted it kept."""
         kept = any(task.record.taken.values()) and not (task.turned_down or task.again_by)
         return not (not task.filled or task.sent or task.took_over or kept or safety.only_asks(task.words)
                     or claims.says_no(task.words, report) or claims.hands_off(task.words)
-                    or any(claims.barred(t) for t in [task.request, *task.added]))
+                    or any(claims.barred(t) for t in [task.request, *task.added])
+                    or not claims.says_kept(task.words, report) and any(
+                        details.is_final(e) and self._forbidden(task, e) for e in obs.elements))
 
     def _unpressed(self, task: Task, obs: Observation, report: str) -> Element | None:
         """The button that would keep what was filled in. One that was used before may only have opened the form."""
@@ -568,7 +787,62 @@ class Agent:
             e = claims.keeping(obs, task.filled, task.words, task.known, edits=set(task.filled) <= task.had)
         if e is None and task.had & set(task.filled) and claims.says_changed(task.words, report):
             e = claims.keeping(obs, task.filled, task.words, task.known, change=True)
-        return None if e is None or e.label in self._used(task) else e
+        if e is None and not claims.not_possible(report) and not claims.remarked(obs, task.filled) and (
+                not claims.only_fills(task.words)):
+            e = details.ends(obs, task.filled)
+        return None if e is None or e.label in self._used(task) or self._forbidden(task, e) else e
+
+    def _forbidden(self, task: Task, e: Element) -> bool:
+        return claims.forbids([task.request, *task.added], e.label)
+
+    def _not_through(self, task: Task, obs: Observation, report: str) -> bool:
+        """Whether a form was refused, or left halfway, although it is reported as finished."""
+        button, said = task.refusal
+        if self._leaves_it(task, report) or claims.reports_kept(task.final or obs, obs):
+            return False
+        if button and said and any(e.label == said for e in obs.elements):
+            with self._cv:
+                self._check()
+                self._finish_locked("failed", f'I pressed "{button[:60]}", but the page did not take it. It says: '
+                                              f'"{said[:120]}"')
+            return True
+        if task.midway is None or task.filled:
+            return False
+        ends = [e for e in obs.elements if details.is_final(e) and e.enabled and e.label not in task.midway]
+        asks = {e.form for e in obs.elements if e.enabled and (e.editable or e.role in _SWITCHES)}
+        ends = [e for e in ends if e.form in asks - {0} or _FINISHES.match(e.label)]
+        if not ends:
+            task.midway = None  # nothing left to finish
+            return False
+        if len(ends) == 1:
+            if (ready := self._put_right(task, obs, ends[0])) is None:
+                return True
+            obs, ends = ready[0], [ready[1]]
+        task.midway = None
+        if len(ends) != 1 or task.approved != ends[0].label and not self._confirm(
+                task, f'it is not finished yet. Press "{ends[0].label}"', ends[0].frame):
+            with self._cv:
+                if self.task is task:
+                    self._finish_locked("failed", "I did not get to the end of the form, so it may not be saved.")
+            return True
+        fresh, step, what = self._return_to(obs), {"do": "click"}, describe({"do": "click"}, ends[0], "")
+        e = _rematch(ends[0], fresh)
+        if e is None or not _still(obs, fresh, ends[0], None)[1]:
+            task.approved = ""
+            task.history.append(f"{what} -> skipped, the screen changed while waiting for the answer")
+        elif not (self._miscounts(task, fresh, step, e, what) or self._mistimed(task, fresh, step, e, what)):
+            task.approved = e.label
+            try:
+                self._act(task, fresh, step, e)
+            finally:
+                task.approved = ""
+        return True
+
+    def _leaves_it(self, task: Task, report: str) -> bool:
+        """Whether nothing has to be kept: a question, a form to leave as it is, or a condition that was not met."""
+        return (task.took_over or safety.only_asks(task.words) or claims.says_no(task.words, report)
+                or claims.hands_off(task.words) or any(claims.barred(t) for t in [task.request, *task.added])
+                or claims.not_possible(report) or claims.none_left([task.request, *task.added], report))
 
     def _used(self, task: Task) -> set[str]:
         return _pressed(task) - task.turned_down - {task.again_by}
@@ -665,7 +939,7 @@ class Agent:
             "send" in task.guessed and claims.finishes_send(label, task.unclear["send"], task.words))
 
     def _footnote(self, task: Task, obs: Observation, closing: bool) -> str:
-        notes = [f"I left out: {task.skipped}"] if closing else []
+        notes = [f"I left out: {task.skipped}"] if closing and task.skipped else []
         if keep := self._unkept(task, obs):
             notes.append(f'I did not press "{keep}", so the change may not be saved')
         for k, (n, m) in task.record.short(task.owed).items():
@@ -719,6 +993,8 @@ class Agent:
         if (e is not None and e.role != "link" and len(e.label) > 2 and e.label.lower() in task.words.lower()
                 and not _used(task, e)):
             return False
+        if e is not None and not task.sent and details.leads_on(step, e, obs, task.words) and not _used(task, e):
+            return False
         risk = _risk(task, step, e, obs, None)
         if risk and not task.agreed and safety.asked_for(risk, task.meaning):  # the user decides about this one
             return False
@@ -730,6 +1006,14 @@ class Agent:
         if self.trace:
             self._write_trace(task, ask, {"uncalled": round(score, 2)}, time.monotonic() - t0)
         if score <= (SECOND_IDEA if task.left_out else UNCALLED):
+            task.left_out.clear()
+            task.drops = 0
+            return False
+        # What was filled in is still open, and this belongs to it.
+        forms = {o.form for o in obs.elements if o.label in task.filled}
+        still_open = (not task.sent or task.midway is not None) and not self._sent_before(task)
+        if e is not None and still_open and (not forms or e.form in forms) and any(
+                details.sets(r, want, step, e) for r, want in self._amiss(task, obs, e)):
             task.left_out.clear()
             task.drops = 0
             return False
@@ -820,7 +1104,7 @@ class Agent:
 
     def _steps(self, task: Task, obs: Observation, shown: list[Element], steps: list[dict]) -> None:
         near = contexts(obs, shown)
-        before = _controls(obs)
+        before, idle = _controls(obs), 0
         planned = [(s, shown[s["id"] - 1], near.get(s["id"] - 1, "")) if "id" in s else (s, None, "") for s in steps]
         for i, (step, e, beside) in enumerate(planned):
             if i and step["do"] == "type" and steps[i - 1]["do"] == "type":
@@ -833,8 +1117,27 @@ class Agent:
             if not (task.own_time or task.took_over):
                 step = whens.this_year(task.words, task.now, step, e)
             step = whens.corrected(_when(task), step, e, obs)
+            if step["do"] == "fill" and e is not None and e.value and task.filled.get(e.label) == e.value and (
+                    e.value.partition(" (options: ")[0].strip().lower() == step["text"].strip().lower()):
+                idle += 1  # filled in again, as small models do when nothing is left to fill in
+                if idle < len(planned):
+                    continue
+                task.last_useless = False
+                if self._sent_before(task) or not self._wrong_in_form(task, obs):
+                    what = describe(step, e, beside)
+                    task.history.append(f"{what} -> it says that already. Go on with what is left")
+                    task.useless[_key(e)] = obs.signature()
+                    self._count(task, step, what, obs)
+                return
             if self._miscounts(task, obs, step, e, describe(step, e, beside)) or self._mistimed(
                     task, obs, step, e, describe(step, e, beside)):
+                return
+            if self._starts_over(task, obs, step, e):
+                what = describe(step, e, beside)
+                task.history.append(f"{what}{_LEFT_OUT}")
+                self.log(f"  sent already, so left out: {what}")
+                task.left_out.append(("fill" if step["do"] == "fill" else "press", _key(e)))
+                task.skipped, task.drops, task.over = "", task.drops + 1, True
                 return
             texts, used = _seating(task)
             called_for = people.helps(_booking(task, obs), e, obs) or seats.helps(
@@ -850,7 +1153,29 @@ class Agent:
                 task.history.append(f'{describe(step, e, beside)}{_HELD}"{empty}" is still empty. Fill in the form '
                                     "with what the user asked for first")
                 return
-            obs = self._act(task, obs, step, e, near=beside)
+            if step["do"] == "double_click" and e is not None and (e.role in _SWITCHES or e.chosen is not None):
+                step = {**step, "do": "click"}  # or it would be switched back
+            if step["do"] == "click" and details.is_final(e):
+                if self._forbidden(task, e):
+                    said = "refused: the user said not to do that yet. If the rest is done, say what is ready"
+                    task.history.append(f"{describe(step, e, beside)} -> {said}")
+                    task.last_useless, task.last_kind = False, "refused"
+                    self._count(task, step, describe(step, e, beside), obs)
+                    return
+                if self._sent_before(task) and (e.label in task.sent_by or _shape(obs, e) in task.sent_as):
+                    said = "refused: the same was sent already and it worked. Do not send it twice"
+                    task.history.append(f"{describe(step, e, beside)} -> {said}")
+                    task.last_useless, task.last_kind = False, "refused"
+                    self._count(task, step, describe(step, e, beside), obs)
+                    return
+                ready = self._put_right(task, obs, e)
+                if ready is None:
+                    return
+                obs, e = ready
+            try:
+                obs = self._act(task, obs, step, e, near=beside)
+            finally:
+                task.approved = ""
             if task.last_useless and step["do"] != "key":
                 return  # the plan assumed an effect that did not happen
             if task.unsure or " -> skipped" in task.history[-1]:
@@ -999,7 +1324,7 @@ class Agent:
                 if (step["do"] == "wait" or k in task.guessed) and not risk and claims.leads_on(
                         obs, after, {k}, task.unclear[k] if k == "send" else "", task.words):
                     del task.unclear[k]
-        self._keep_track(task, step, e, obs, after)
+        self._keep_track(task, step, e, obs, after, what)
         if risk and not same and claims.bounced(obs, after):
             task.refused.append(risk)
             effect += ". It was not accepted, so read what the screen says"
@@ -1042,10 +1367,21 @@ class Agent:
             return after  # setting a counter from 2 to 8 takes six presses of one button
         return self._count(task, step, what, after)
 
-    def _keep_track(self, task: Task, step: dict, e: Element | None, before: Observation, after: Observation) -> None:
+    def _keep_track(self, task: Task, step: dict, e: Element | None, before: Observation, after: Observation,
+                    what: str = "") -> None:
         """Remember what was filled in, until something is pressed that might have kept it."""
         news = claims.reports_kept(before, after)
         task.sent = task.sent or news
+        if after.signature() != before.signature() and (step["do"] in ("fill", "type") or e is not None and (
+                e.role in _SWITCHES or e.chosen is not None)):
+            task.refusal = "", ""  # what was missing may be there now
+        elif details.is_final(e):
+            task.refusal = "", ""
+            known = {o.label for o in before.elements if o.role == "button"}
+            begun = task.filled or any(o.form == e.form and o.role in _SWITCHES and _used(task, o)
+                                       for o in before.elements if e.form)
+            begun = begun and not _TO_A_PAGE.search(task.words)
+            task.midway = known if begun and _ON.match(e.label) and not news else None
         if step["do"] in ("scroll", "wait") or step["do"] == "key" and step.get("text", "").lower() in (
                 "tab", "shift+tab"):
             return
@@ -1054,6 +1390,9 @@ class Agent:
             if at is not None and at.editable and not re.search(
                     r"search|find|filter|sort", f"{at.role} {at.label}", re.I):
                 now = same.value if (same := _rematch(at, after)) else ""  # other lines may have a field of that name
+                task.entry[at.label] = now.partition(" (options: ")[0].strip()
+                task.typed.add((at.label, task.entry[at.label].lower()))
+                task.shapes.add(_shape(before, at))
                 if not task.filled:
                     task.known, task.had = {o.label for o in before.elements if not o.editable}, set()
                 task.filled.pop(at.label, None)
@@ -1067,16 +1406,44 @@ class Agent:
                         task.had.add(at.label)
             return
         if not news and step["do"] == "click" and e is not None and (
-                e.role in _SWITCHES or _PICKS.fullmatch(e.label)):
+                e.role in _SWITCHES or e.chosen is not None or _PICKS.fullmatch(e.label)):
+            if after.signature() != before.signature():
+                task.entry[e.label] = "yes"
+                task.typed.add((e.label, "yes"))
+                task.shapes.add(_shape(before, e))
             return  # a choice in the form, such as a day
         if e is not None and not news and (claims.refused(before, after, task.filled) or e.label in task.turned_down
                                            and after.signature() == before.signature()):
             task.turned_down.add(e.label)
+            begun = task.filled or any(o.form == e.form and o.role in _SWITCHES and _used(task, o)
+                                       for o in before.elements if e.form)
+            if begun and _rematch(e, after) is not None:
+                task.refusal = e.label, claims.complaint(before, after, task.filled) or task.refusal[1]
+            task.sent = False
             return
         task.sent = task.sent or bool(task.filled) or step["do"] in ("fill", "type")
         if task.filled:
-            task.kept |= {(k, v.lower()) for k, v in task.filled.items()}
+            now = {(k, v.lower()) for k, v in task.filled.items()}
+            task.kept |= now
+            task.presses += 1
+            task.first = {**dict.fromkeys(now, task.presses), **task.first}
+            task.latest |= dict.fromkeys(now, task.presses)
+            task.sent_as |= {_shape(before, o) for o in before.elements
+                             if o.editable and o.value and task.filled.get(o.label) == o.value}
+            task.sent_by.append(e.label if e is not None else "")
             task.last, task.last_by, task.again_by = dict(task.filled), e.label if e is not None else "", ""
+            task.righted.clear()  # the next form starts over
+        if task.entry and details.is_final(e) and after.signature() != before.signature():
+            if news or not _ON.match(e.label):  # there is more of it after "Next"; the last page may only show it
+                task.closed = task.entry if _taken(before, after, task.entry, news) else {}
+                task.pairs |= task.typed
+                task.sent_as |= task.shapes | {_shape(before, e)}
+                task.closed_by = e.label
+                task.entry, task.shapes, task.typed, task.over = {}, set(), set(), False
+        elif e is not None and not task.entry and after.signature() != before.signature():
+            if what not in task.ways:
+                task.closed = {}  # that may have undone it
+            task.ways.add(what)
         task.filled.clear()
 
     def _cut_short(self, task: Task, what: str, risk: str | None, step: dict, e: Element | None) -> None:
@@ -1235,6 +1602,16 @@ _SAVES = re.compile(r"\W*(save|book|reserve|confirm|schedule|submit|complete|fin
 
 # A day, a time or a length to choose with a button.
 _BLANK = re.compile(r"\W*$|\W*(select|choose|pick|please|none)\b", re.I)  # a list in which nothing is chosen
+_ON = re.compile(r"\W*(next|continue|proceed|go on)\b", re.I)  # to the next page of the same form
+_TO_A_PAGE = re.compile(r"\b(continue|proceed|(next|\w+) (page|step|screen|section))\b", re.I)  # the request ends there
+_FINISHES = re.compile(r"\W*(finish|submit|confirm|place|send|check in|save|book|add|complete|done|register|enrol|"
+                       r"apply|pay|order)\b", re.I)
+_MORE = re.compile(r"\b(twice|again|two|three|both|each|another|copies|times|(once|one) more|the same|repeat)\b",
+                   re.I)
+_COUNTER = re.compile(r"\W*[01]\W*")  # where a number starts
+_FAILED = re.compile(r"\b(no|not|none|cannot|sorry|error|failed|unable|already|un\w*able|wrong|again|must|needs?|"
+                     r"required|in(valid|complete|correct)|please|missing|full|taken|too|only|limit\w*|declined|rejected|"
+                     r"refused|closed|exceed\w*|at (least|most)|sold out|enter|check|choose)\b|n't\b|\?", re.I)
 _PICKS = re.compile(r"\W*((mon|tues?|wed(nes)?|thu(rs)?|fri|sat(ur)?|sun)(day)?\b|\d{1,2}\b|"
                     r"(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|"
                     r"oct(ober)?|nov(ember)?|dec(ember)?)\b|[ap]m\b|½|h(ours?|rs?)?\b|min(ute)?s?\b|"
@@ -1246,6 +1623,24 @@ def _both(one: str, other: str, words: str) -> bool:
     one, other = sorted((v.partition(" (options: ")[0].strip().lower() for v in (one, other)), key=len, reverse=True)
     left, n = re.subn(rf"(?<!\w){re.escape(one)}(?!\w)", " ; ", words.lower())
     return bool(one and other and one != other and n and re.search(rf"(?<!\w){re.escape(other)}(?!\w)", left))
+
+
+def _shape(obs: Observation, e: Element) -> frozenset:
+    """What tells the form of an element from others: the names of its fields and buttons."""
+    return frozenset((o.role, _name(o)) for o in obs.elements if o.form == e.form and (
+        o.editable or o.role == "button" and (o.form or details.is_final(o)) and o.chosen is None))
+
+
+def _taken(before: Observation, after: Observation, entry: dict[str, str], news: bool) -> bool:
+    """Whether the page took an entry: its fields are empty or gone, and it says so or shows what was entered."""
+    still = {(o.label, o.value) for o in after.elements if o.editable and not _COUNTER.fullmatch(o.value)}
+    if any(v and (k, v) in still for k, v in entry.items()):
+        return False
+    had = {o.label for o in before.elements}
+    texts = [o.label.lower() for o in after.elements if not o.editable and o.label not in had]
+    if any(_FAILED.search(x) for x in texts):
+        return False
+    return news or any(len(v) > 1 and v != "yes" and v.lower() in x for v in entry.values() for x in texts)
 
 
 def _pressed(task: Task) -> set[str]:

@@ -57,6 +57,26 @@ _OBSERVE = r"""
     return clean(g.getAttribute('aria-label') || (by && by.split(' ').map(i => document.getElementById(i)?.textContent).join(' '))
       || g.querySelector(':scope > legend')?.textContent || '');
   };
+  // The form that a control belongs to: a real one, or the smallest part of the page with both a field and a button.
+  const FIELD = 'select,textarea,input:not([type=hidden]):not([type=button]):not([type=submit]):not([type=reset])', parts = [];
+  const presses = b => { const s = clean(b.getAttribute('aria-label') || b.textContent || b.value);
+    return s.length > 2 && !b.hasAttribute('aria-pressed') && !/^(switch|radio|tab|checkbox|option)$/.test(b.getAttribute('role') || '') && !/^(more|fewer|less|increase|decrease|plus|minus|one |add one)/i.test(s); };
+  const many = new Map();
+  const formOf = el => {
+    let f = el.closest('form,dialog,[role=dialog]');
+    const ends = p => { if (!many.has(p)) many.set(p, [...p.querySelectorAll('button,input[type=submit],input[type=button]')].filter(presses).length);
+      return many.get(p); };
+    if (!f) {
+      let p = el.parentElement;
+      while (p && p !== document.body && !(p.querySelector(FIELD) && ends(p))) p = p.parentElement;
+      if (p && p !== document.body) f = p;
+      // Up to the part with a heading, as long as that brings in more fields and no more buttons.
+      while (f && !f.querySelector('h1,h2,h3,h4,h5,h6,legend') && f.parentElement && f.parentElement !== document.body && ends(f.parentElement) === ends(f)) f = f.parentElement;
+    }
+    if (!f) return 0;
+    if (!parts.includes(f)) parts.push(f);
+    return parts.indexOf(f) + 1;
+  };
   const nameOf = (el, role) => {
     const by = el.getAttribute('aria-labelledby');
     let n = el.getAttribute('aria-label') || (by && by.split(' ').map(i => document.getElementById(i)?.textContent).join(' '));
@@ -113,7 +133,8 @@ _OBSERVE = r"""
         add(el, r, {role, label: nameOf(el, role) + kind, value, enabled: !el.disabled && el.getAttribute('aria-disabled') !== 'true',
           focused: el === active, pressable: !editable, editable: editable && !el.readOnly, secure,
           hint: editable && !secure ? clean(el.placeholder || '') : '', chosen: pressed(el),
-          group: editable ? '' : groupOf(el)});
+          group: editable ? '' : groupOf(el), form: formOf(el),
+          submits: role === 'button' && !!el.form && ['submit', 'image'].includes(el.type)});
       } else if (el.tagName === 'CANVAS' && visible(el, r)) {
         add(el, r, {role: 'picture', label: clean(el.getAttribute('aria-label')) || 'drawing with parts that are not listed; use look', value: '', enabled: true, focused: false, pressable: false, editable: false, secure: false});
       } else if (!role && !inside && visible(el, r)) {
