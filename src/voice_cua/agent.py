@@ -65,6 +65,13 @@ class Task:
     question: set[str] = field(default_factory=set)  # buttons of a question that the last press brought up
     unsaved: list[str] = field(default_factory=list)  # fields changed on this page and not kept yet, as far as is known
     filled: dict[str, str] = field(default_factory=dict)  # what was filled in, and nothing was pressed since
+    known: set[str] = field(default_factory=set)  # what was on screen before that
+    last: dict[str, str] = field(default_factory=dict)  # what was filled in when something was pressed
+    kept: set[tuple[str, str]] = field(default_factory=set)  # everything that was filled in at such a moment
+    last_by: str = ""  # the button that was pressed then
+    again_by: str = ""  # that button, once the same form is filled in with something else that was asked for
+    offered: bool = False  # the user was asked whether to press the button that keeps it
+    had: set[str] = field(default_factory=set)  # the fields among them that held something before
     sent: bool = False  # something was pressed that may have kept what was filled in, or the user was asked about it
     turned_down: set[str] = field(default_factory=set)  # buttons for which the screen said that something is missing
     approved: str = ""  # the button that the user just agreed to
@@ -443,8 +450,11 @@ class Agent:
                 task.left_out.clear()  # it may take another step after all
                 task.drops = 0
                 return
-            if button := self._still_in_form(task, obs, out["done"]):
-                return self._offer(task, obs, button)
+            if self._only_filled_in(task, out["done"]):
+                if button := self._unpressed(task, obs, out["done"]):
+                    return self._offer(task, obs, button, out["done"])
+                if self._may_be_lost(task, out["done"]):
+                    return
             with self._cv:
                 self._check()  # a new instruction may have arrived while the model was finishing
                 self._finish_locked("done", out["done"] + self._footnote(task, obs, closing))
@@ -544,42 +554,61 @@ class Agent:
             return None
         return f'"{task.held}" had to wait and was not pressed since, so nothing is saved yet. Press it now'
 
-    def _still_in_form(self, task: Task, obs: Observation, report: str) -> Element | None:
-        """The button that was not pressed, if the report says that something was added and it is only typed in."""
-        kept = any(task.record.taken.values()) and not task.turned_down
-        if task.sent or task.took_over or kept or safety.only_asks(task.words):
-            return None
-        if claims.says_no(task.words, report) or not claims.says_kept(task.words, report):
-            return None
-        if claims.hands_off(task.words) or any(claims.barred(t) for t in [task.request, *task.added]):
-            return None
-        return self._unpressed(task, obs)
+    def _only_filled_in(self, task: Task, report: str) -> bool:
+        """Whether nothing was pressed that may have kept what was filled in, although the user wanted it kept."""
+        kept = any(task.record.taken.values()) and not (task.turned_down or task.again_by)
+        return not (not task.filled or task.sent or task.took_over or kept or safety.only_asks(task.words)
+                    or claims.says_no(task.words, report) or claims.hands_off(task.words)
+                    or any(claims.barred(t) for t in [task.request, *task.added]))
 
-    def _unpressed(self, task: Task, obs: Observation) -> Element | None:
+    def _unpressed(self, task: Task, obs: Observation, report: str) -> Element | None:
         """The button that would keep what was filled in. One that was used before may only have opened the form."""
-        e = claims.keeping(obs, task.filled, task.words)
-        return None if e is None or e.label in _pressed(task) - task.turned_down else e
+        e = None
+        if claims.says_kept(task.words, report):
+            e = claims.keeping(obs, task.filled, task.words, task.known, edits=set(task.filled) <= task.had)
+        if e is None and task.had & set(task.filled) and claims.says_changed(task.words, report):
+            e = claims.keeping(obs, task.filled, task.words, task.known, change=True)
+        return None if e is None or e.label in self._used(task) else e
 
-    def _offer(self, task: Task, obs: Observation, e: Element) -> None:
+    def _used(self, task: Task) -> set[str]:
+        return _pressed(task) - task.turned_down - {task.again_by}
+
+    def _may_be_lost(self, task: Task, report: str) -> bool:
+        """End with the plain truth if something was filled in and it is not clear what would keep it."""
+        if not claims.says_either(task.words, report):
+            return False
+        obs = self._settle()  # the page may have saved it while the model was thinking
+        label = claims.left_open(obs, task.filled, task.words, task.known, self._used(task), task.had)
+        if label is None:
+            return False
+        with self._cv:
+            self._check()
+            self._finish_locked("failed", f'I filled in "{label[:60]}" but pressed no button that saves it, so it may '
+                                          "not be saved. Please check it.")
+        return True
+
+    def _offer(self, task: Task, obs: Observation, e: Element, report: str) -> None:
         """Ask whether to press the button that would keep what was filled in. Only the user can tell whether it is the
         right one, so the model is not told to press it."""
         obs = self._settle()  # the page may have saved it while the model was thinking
-        if (e := self._unpressed(task, obs)) is None:
+        if (e := self._unpressed(task, obs, report)) is None:
             task.sent = True
             return
+        task.offered = True
         not_kept = f'I filled in the form but did not press "{e.label}", so it may not be saved.'
         if whens.wrong(_when(task), obs):  # the model was told, and it is still another day or time
             with self._cv:
                 self._check()
                 self._finish_locked("failed", not_kept)
             return
-        if not self._confirm(task, f'what I filled in may not be saved yet. Press "{e.label}"', e.frame):
+        what = next(reversed(task.filled.values())).partition(" (options: ")[0].strip()[:40]
+        if not self._confirm(task, f'what I filled in ("{what}") may not be saved yet. Press "{e.label}"', e.frame):
             with self._cv:
                 if self.task is task:
                     self._finish_locked("declined", not_kept)
             raise Stopped("declined")
         fresh, step, what = self._return_to(obs), {"do": "click"}, describe({"do": "click"}, e, "")
-        now = self._unpressed(task, fresh)
+        now = self._unpressed(task, fresh, report)
         task.sent = True  # once is enough
         if now is None or now.label != e.label or not _still(obs, fresh, e, None)[1]:
             task.history.append(f"{what} -> skipped, the screen changed while waiting for the answer")
@@ -1024,10 +1053,18 @@ class Agent:
             at = before.focused if step["do"] == "type" else e
             if at is not None and at.editable and not re.search(
                     r"search|find|filter|sort", f"{at.role} {at.label}", re.I):
-                now = next((o.value for o in after.elements if o.editable and o.label == at.label), "")
+                now = same.value if (same := _rematch(at, after)) else ""  # other lines may have a field of that name
+                if not task.filled:
+                    task.known, task.had = {o.label for o in before.elements if not o.editable}, set()
                 task.filled.pop(at.label, None)
                 if now.strip() and now != at.value:
                     task.filled[at.label] = now
+                    old = task.last.get(at.label, "")
+                    if task.sent and not task.offered and old and not at.value.strip() and _both(
+                            old, now, task.words) and (at.label, now.lower()) not in task.kept:
+                        task.sent, task.again_by = False, task.last_by
+                    if at.value.strip() and not _BLANK.match(at.value):
+                        task.had.add(at.label)
             return
         if not news and step["do"] == "click" and e is not None and (
                 e.role in _SWITCHES or _PICKS.fullmatch(e.label)):
@@ -1037,6 +1074,9 @@ class Agent:
             task.turned_down.add(e.label)
             return
         task.sent = task.sent or bool(task.filled) or step["do"] in ("fill", "type")
+        if task.filled:
+            task.kept |= {(k, v.lower()) for k, v in task.filled.items()}
+            task.last, task.last_by, task.again_by = dict(task.filled), e.label if e is not None else "", ""
         task.filled.clear()
 
     def _cut_short(self, task: Task, what: str, risk: str | None, step: dict, e: Element | None) -> None:
@@ -1194,10 +1234,18 @@ _SAVES = re.compile(r"\W*(save|book|reserve|confirm|schedule|submit|complete|fin
 
 
 # A day, a time or a length to choose with a button.
+_BLANK = re.compile(r"\W*$|\W*(select|choose|pick|please|none)\b", re.I)  # a list in which nothing is chosen
 _PICKS = re.compile(r"\W*((mon|tues?|wed(nes)?|thu(rs)?|fri|sat(ur)?|sun)(day)?\b|\d{1,2}\b|"
                     r"(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|"
                     r"oct(ober)?|nov(ember)?|dec(ember)?)\b|[ap]m\b|½|h(ours?|rs?)?\b|min(ute)?s?\b|"
                     r"[\s,.:–-])+", re.I)
+
+
+def _both(one: str, other: str, words: str) -> bool:
+    """Whether a request names two different things in different places, like "add milk and eggs"."""
+    one, other = sorted((v.partition(" (options: ")[0].strip().lower() for v in (one, other)), key=len, reverse=True)
+    left, n = re.subn(rf"(?<!\w){re.escape(one)}(?!\w)", " ; ", words.lower())
+    return bool(one and other and one != other and n and re.search(rf"(?<!\w){re.escape(other)}(?!\w)", left))
 
 
 def _pressed(task: Task) -> set[str]:

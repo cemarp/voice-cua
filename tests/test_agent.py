@@ -2098,7 +2098,25 @@ def test_a_form_that_was_sent_is_not_sent_again(make, button, clears, more):
 def test_no_question_in_doubt(make, request_, button, report):
     t = listing(button)
     task, questions = asked(make(t, put(1, "Swim"), {"done": report}), request_)
-    assert not t.saved and not questions and task.outcome == "done", (task.result, task.history)
+    assert not t.saved and not questions, (task.result, task.history)
+    assert task.outcome == "done" or "may not be saved" in task.result, (task.result, task.history)
+
+
+@pytest.mark.parametrize("request_,report", [
+    ("fill in the form with swim", "Swim was added to the list."),
+    ("add swim to the list, I'll finish it myself", "Swim was added."),
+    ("add swim to the title field", "Swim was added."),
+    ("draft an email to tom about swim", "The email to tom was written."),
+    ("type swim but don't save it", "I set the title to swim."),
+    ("change the title in the form to swim", "I changed the title to swim."),
+    ("show me what was booked by swim", "A visit was booked by Swim."),
+    ("add 15 and 27", "15 and 27 added is 42."),
+    (SWIM, "The form is filled in, but the entry was not saved."),
+    (SWIM, "Swim will be added once you press Save entry.")])
+@pytest.mark.parametrize("button", ["Save entry", "Write it down"])
+def test_no_doubt_is_voiced_if_filling_in_was_enough_or_the_report_is_honest(make, request_, report, button):
+    task, questions = asked(make(listing(button), put(1, "Swim"), {"done": report}), request_)
+    assert not questions and task.outcome == "done" and "may not be" not in task.result, task.result
 
 
 @pytest.mark.parametrize("extra", [
@@ -2111,12 +2129,289 @@ def test_no_question_when_it_may_be_there_or_another_button_keeps_it(make, extra
 
     def observe():
         o = real()
-        o.elements.append(Element(9, extra[0], extra[1], "", (0, 300, 80, 20), pressable=extra[0] == "button"))
+        if t.did or extra[1] in ("Synced", "Autosaved"):  # it shows up once something is typed
+            o.elements.append(Element(9, extra[0], extra[1], "", (0, 300, 80, 20), pressable=extra[0] == "button"))
         return o
 
     t.observe = observe
     _, questions = asked(make(t, put(1, "Swim"), ADDED, ADDED, ADDED), SWIM)
     assert not questions and not t.saved
+
+
+def screen(rows, press=None):
+    """A page of (role, label, value) that keeps what is filled in and does what `press` does."""
+    t = FakeTarget()
+    t.rows = [list(r) for r in rows]
+
+    def observe():
+        return Observation(t.tick, "App", "List", (0, 0, 800, 600), [
+            Element(i + 1, r, n, v, (0, i * 30, 80, 20), pressable=r == "button", editable=r in ("textfield", "dropdown"))
+            for i, (r, n, v) in enumerate(t.rows)])
+
+    def set_text(obs, e, text):
+        t._go(f"{e.label}={text}")
+        next(r for r in t.rows if r[1] == e.label)[2] = text
+
+    def pressed(obs, e):
+        t._go(e.label)
+        if press:
+            press(t, e)
+
+    t.observe, t.set_text, t.press = observe, set_text, pressed
+    return t
+
+
+STOCK = [("text", "Cutters", ""), ("text", "Tools", ""), ("text", "Added by Kim", ""), ("textfield", "Item", ""),
+         ("dropdown", "Type", "Select a type"), ("button", "Create", ""), ("button", "Close", "")]
+
+
+@pytest.mark.parametrize("button", ["Create", "Add", "Save", "Save item", "Log"])
+def test_words_that_were_on_screen_before_do_not_mean_that_it_was_added(make, button):
+    t = screen([r if r[1] != "Create" else ("button", button, "") for r in STOCK])
+    a = make(t, put(4, "Rollers"), put(5, "Tools"), *[{"done": "The rollers have been added to the stock list."}] * 4)
+    task, questions = asked(a, "add the item rollers to the stock list, they are tools", "no")
+    assert len(questions) == 1 and task.outcome == "declined", (questions, task.result)
+
+
+READING = [("heading", "Boiler", ""), ("textfield", "Pressure", "4"), ("button", "Save", ""), ("button", "Cancel", "")]
+CHANGED = {"done": "I updated the pressure to 7."}
+
+
+@pytest.mark.parametrize("button", ["Save", "Keep changes", "Update", "Apply", "Save reading", "Update pressure", "Done"])
+def test_the_user_is_asked_about_a_change_that_was_not_saved(make, button):
+    t = screen([r if r[1] != "Save" else ("button", button, "") for r in READING])
+    task, questions = asked(make(t, put(2, "7"), *[CHANGED] * 4), "change the pressure reading to 7", "no")
+    assert len(questions) == 1 and button in questions[0], (questions, task.result, task.history)
+    assert task.outcome == "declined" and button not in t.did
+
+
+@pytest.mark.parametrize("button,old", [("Write it down", ""), ("Write it down", "4"), ("Create", ""), ("Save", "-")])
+def test_a_change_typed_into_a_form_for_something_new_is_not_reported_as_made(make, button, old):
+    t = screen([r if r[1] != "Save" else ("button", button, "") for r in READING])
+    t.rows[1][2] = old
+    task, questions = asked(make(t, put(2, "7"), *[CHANGED] * 4), "the pressure was worse than I wrote, make it a 7")
+    assert task.outcome != "done" and (button == "Save" or not questions and t.did == ["Pressure=7"]), (task.result, t.did)
+
+
+@pytest.mark.parametrize("extra", [
+    [("text", "Changes are kept as you type", "")], [("text", "Changes take effect straight away", "")],
+    [("text", "Synced", "")]])
+def test_a_page_that_keeps_changes_by_itself_is_believed(make, extra):
+    t = screen([("textfield", "Pressure", "4"), ("button", "Write it down", ""), *extra])
+    task, questions = asked(make(t, put(1, "7"), CHANGED), "change the pressure to 7")
+    assert task.outcome == "done" and not questions, task.result
+
+
+LAMP = "change the lamp price to 30"
+CHEAP = {"done": "I changed the lamp price to 30."}
+
+
+@pytest.mark.parametrize("rows", [
+    [("textfield", "Price", "25"), ("button", "Save", "")] * 3,
+    [("textfield", "Price", "30"), ("button", "Save", ""), ("textfield", "Price", "25"), ("button", "Save", "")]])
+def test_the_button_of_another_line_is_never_offered(make, rows):
+    t = screen(rows)
+    lines = [n for n, r in enumerate(t.rows) if r[0] == "textfield" and r[2] == "25"]
+    line = lines[min(1, len(lines) - 1)]
+    t.set_text = lambda obs, e, text: (t._go("price"), t.rows[line].__setitem__(2, text))
+    task, questions = asked(make(t, put(line + 1, "30"), *[CHEAP] * 5), LAMP)
+    assert not questions and "Save" not in t.did and "may not be saved" in task.result, (task.result, t.did)
+
+
+@pytest.mark.parametrize("button", ["Add", "Create", "Add appointment"])
+def test_an_edit_does_not_make_a_second_entry(make, button):
+    t = screen([("text", "Dentist", ""), ("textfield", "Time", "4 pm"), ("button", button, "")])
+    _, questions = asked(make(t, put(2, "5 pm"), *[{"done": "The dentist is saved at 5 pm."}] * 4), "put the dentist at 5 pm")
+    assert button not in " ".join([*questions, *t.did]), (questions, t.did)
+
+
+def test_a_form_with_a_time_in_it_beforehand_is_still_new(make):
+    t = screen([("textfield", "Title", ""), ("textfield", "Time", "9 am"), ("button", "Create", "")])
+    a = make(t, put(1, "Dentist"), put(2, "5 pm"), *[{"done": "The dentist was added at 5 pm."}] * 4)
+    _, questions = asked(a, "add dentist at 5 pm", "no")
+    assert len(questions) == 1 and "Create" in questions[0]
+
+
+@pytest.mark.parametrize("own", ["+", "Put it in", ""])
+def test_the_button_that_makes_a_new_list_is_not_offered(make, own):
+    t = screen([("textfield", "Item", ""), ("button", own, ""), ("textfield", "New list name", ""), ("button", "Create", "")])
+    a = make(t, put(1, "Milk"), *[{"done": "Milk was added to the shopping list."}] * 4)
+    _, questions = asked(a, "add milk to the shopping list")
+    assert not questions and "Create" not in t.did
+
+
+@pytest.mark.parametrize("request_,field,old,new,others", [
+    ("set the auto-lock to 5 minutes", "Auto-lock", "1 minute", "5 minutes", ["Sign out", "Factory reset"]),
+    ("set the auto-lock to 5 minutes", "Auto-lock", "1 minute", "5 minutes", ["Check for updates"]),
+    ("switch the theme to dark", "Theme", "Light", "Dark", ["Export data", "Upgrade"]),
+    ("assign the ticket to Omar", "Assignee", "Nobody", "Omar", ["Post comment"]),
+    ("set the due date to Friday", "Due", "", "Friday", ["Add subtask", "Delete task"]),
+    ("change the title to swim", "Title", "Gym", "Swim", ["New note", "Pin"]),
+    ("set the quantity to 3", "Quantity", "1", "3", ["Add to bag", "Buy now"]),
+    ("set the quantity to 3", "Quantity", "1", "3", ["Checkout"]),
+    ("change the currency to euro", "Currency", "Pound", "Euro", ["Log in", "Apply coupon", "Write a review"]),
+    ("change the project name to Atlas", "Name", "Zeus", "Atlas", ["Save a copy", "Save as PDF", "Submit feedback"]),
+    ("set the slide timing to 5 seconds", "Timing", "3 seconds", "5 seconds", ["Apply to all slides", "Record audio"]),
+    ("change my nickname to Bo", "Nickname", "Al", "Bo", ["Set theme", "Update app", "Update payment method", "Insert row"]),
+    ("change my nickname to Bo", "Nickname", "Al", "Bo", ["Change password", "Assign to me", "Replace image", "Publish"]),
+    ("set the target weight to 70", "Target", "75", "70", ["Log weight", "Record", "Save for later"]),
+    ("add a caption to this photo: beach day", "Caption", "", "Beach day", ["Previous", "Next", "Share", "Delete"]),
+    ("add a note to the paint task saying blue", "Note", "", "Blue", ["Add task"])])
+def test_buttons_that_keep_nothing_are_no_reason_to_doubt(make, request_, field, old, new, others):
+    t = screen([("dropdown", field, old), *[("button", b, "") for b in others]])
+    task, questions = asked(make(t, put(1, new), {"done": f"I changed the {field.lower()} to {new}."}), request_)
+    assert task.outcome == "done" and not questions and "may not be" not in task.result, task.result
+
+
+@pytest.mark.parametrize("request_,button", [
+    ("create a folder called Receipts", "Create"), ("create a folder called Receipts", "Create folder"),
+    ("make a new folder called Receipts", "Create"), ("start a new folder called Receipts", "Create folder"),
+    ("don't forget to add the folder Receipts", "Create"), ("add a folder called Receipts, not a file", "Create folder")])
+def test_more_ways_to_ask_for_something_new(make, request_, button):
+    t = screen([("textfield", "Name", ""), ("button", button, "")])
+    _, questions = asked(make(t, put(1, "Receipts"), *[{"done": "The folder Receipts was created."}] * 4), request_, "no")
+    assert len(questions) == 1 and button in questions[0], questions
+
+
+@pytest.mark.parametrize("request_", [
+    LAMP, "don't forget to change the lamp price to 30", LAMP + ", not 25", LAMP + " without changing the name",
+    "find the lamp and change its price to 30", "show me the lamp and set its price to 30", "I want the lamp price at 30",
+    "extend the lamp price to 30"])
+@pytest.mark.parametrize("extra", [None, "Not saved yet", "Preview: Lamp 30", "Prices are sent to the till automatically every night"])
+def test_more_ways_to_ask_for_a_change(make, request_, extra):
+    t = screen([("textfield", "Price", "25"), ("button", "Save lamp", ""), ("button", "Cancel", "")])
+    real = t.set_text
+
+    def set_text(obs, e, text):
+        real(obs, e, text)
+        t.rows += [["text", extra, ""]] * bool(extra)
+
+    t.set_text = set_text
+    _, questions = asked(make(t, put(1, "30"), *[CHEAP] * 4), request_, "no")
+    assert len(questions) == 1 and "Save lamp" in questions[0], questions
+
+
+REMARKS = [("text", '"Warn below" is kept as you type. Counts are changed with Adjust.', ""),
+           ("text", "Changes to the nudge take effect straight away.", "")]
+
+
+def test_a_remark_about_another_part_of_the_page_says_nothing(make):
+    t = screen([REMARKS[0], *STOCK])
+    a = make(t, put(5, "Rollers"), put(6, "Tools"), *[{"done": "The rollers have been added to the stock list."}] * 4)
+    _, questions = asked(a, "add rollers to the stock list, they are tools", "no")
+    assert len(questions) == 1 and "Create" in questions[0], questions
+    t = screen([("dropdown", "How bad", "-"), ("button", "Write it down", ""), ("text", "Sunday, 4 out of 10", ""), REMARKS[1]])
+    task, questions = asked(make(t, put(1, "7"), {"done": "I updated Sunday to 7 out of 10."}), "Sunday was worse, make it a 7")
+    assert not questions and "may not be saved" in task.result, task.result
+
+
+@pytest.mark.parametrize("button", ["Update user", "Update listing", "Submit form", "Save and close", "Save draft",
+                                    "Publish changes", "Change nickname", "Replace"])
+def test_unusual_buttons_that_may_keep_a_change_are_a_reason_to_doubt(make, button):
+    t = screen([("textfield", "Nickname", "Al"), ("button", button, "")])
+    a = make(t, put(1, "Bo"), *[{"done": "I changed your nickname to Bo."}] * 4)
+    task, _ = asked(a, "change my nickname to Bo", "no")
+    assert "may not be saved" in task.result and t.did == ["Nickname=Bo"], task.result
+
+
+@pytest.mark.parametrize("says", ["Entry saved. No payment required.", "Your entry has been saved. Nothing else is required.",
+                                  "Saved. Please add a photo if you have not done so", "Cabinet saved"])
+def test_a_success_with_a_remark_is_no_refusal(make, says):
+    t = listing("Save entry", clears=False, says=says)
+    _, questions = asked(make(t, put(1, "Swim"), click(3), *[ADDED] * 4), SWIM)
+    assert len(t.saved) == 1 and not any("may not be saved" in q for q in questions), (questions, t.did)
+
+
+@pytest.mark.parametrize("says", ["Entry not saved. Time is required", "Could not be saved: time is required",
+                                  "It cannot be saved. Please enter a time"])
+def test_a_refusal_that_speaks_of_saving_is_still_one(make, says):
+    t = listing(refuses=1)
+    t.why = says
+    _, questions = asked(make(t, put(1, "Swim"), click(3), put(2, "10:00"), *[ADDED] * 4), SWIM)
+    assert t.saved == [{"Title": "Swim", "From": "10:00"}] and len(questions) == 1, (questions, t.did)
+
+
+@pytest.mark.parametrize("thing", ["peanut butter", "a cabinet", "the internet bill", "unit 5", "a donut"])
+def test_words_that_end_like_nt_deny_nothing(make, thing):
+    t = screen([("textfield", "Item", ""), ("button", "Add", "")])
+    _, questions = asked(make(t, put(1, thing), *[{"done": f"I added {thing} to your list."}] * 4), f"add {thing} to my list", "no")
+    assert len(questions) == 1
+
+
+@pytest.mark.parametrize("first,second", [("Milk", "milk"), ("milk", "oat milk"), ("oat milk", "milk")])
+def test_the_same_thing_typed_again_is_not_a_second_one(make, first, second):
+    t = screen([("textfield", "Item", ""), ("button", "Add", "")], lambda t, e: t.rows[0].__setitem__(2, ""))
+    a = make(t, put(1, first), click(2), put(1, second), *[{"done": "Milk was added to the list."}] * 4)
+    asked(a, "add oat milk to the shopping list" if "oat" in first + second else "add milk to the shopping list")
+    assert t.did.count("Add") == 1, t.did
+
+
+def test_a_thing_that_was_added_before_the_last_one_is_not_added_again(make):
+    t = screen([("textfield", "Item", ""), ("button", "Add", "")], lambda t, e: t.rows[0].__setitem__(2, ""))
+    both = {"done": "Milk and eggs were added to the list."}
+    a = make(t, put(1, "Milk"), click(2), put(1, "Eggs"), click(2), put(1, "Milk"), *[both] * 4)
+    asked(a, "add milk and eggs to the shopping list")
+    assert t.did.count("Add") == 2, t.did
+
+
+def test_the_question_says_what_may_not_be_saved(make):
+    _, questions = asked(make(listing(), put(1, "Swim"), *[ADDED] * 3), SWIM, "no")
+    assert '"Swim"' in questions[0] and 'Press "Save entry"?' in questions[0]
+
+
+def test_a_list_that_keeps_its_choice_by_itself_is_believed(make):
+    t = screen([("dropdown", "Quantity", "1 (options: 1, 2, 3)"), ("button", "Update cart", ""), ("text", "Subtotal (1 item)", "")])
+
+    def set_text(obs, e, text):
+        t._go("choice")
+        t.rows[0][2], t.rows[2][1] = "3 (options: 1, 2, 3)", "Subtotal (3 items)"
+
+    t.set_text = set_text
+    task, _ = asked(make(t, put(1, "3"), {"done": "I changed the quantity to 3."}), "change the quantity of the lamp to 3")
+    assert task.outcome == "done", task.result
+
+
+@pytest.mark.parametrize("button", ["Add item", "Add product"])
+def test_a_button_with_a_general_name_is_a_reason_to_doubt(make, button):
+    t = screen([("textfield", "Name", ""), ("button", button, "")])
+    a = make(t, put(1, "Garlic"), {"done": "Garlic was added to the shopping list."})
+    task, questions = asked(a, "add garlic to the shopping list")
+    assert "may not be saved" in task.result and not questions
+
+
+@pytest.mark.parametrize("button", ["Add", "Save", "Save entry", "Add to list"])
+@pytest.mark.parametrize("answer", ["yes", "no"])
+def test_the_second_thing_is_not_forgotten(make, answer, button):
+    t = screen([("textfield", "Item", ""), ("button", button, "")], lambda t, e: t.rows[0].__setitem__(2, ""))
+    both = {"done": "Milk and eggs were added to the list."}
+    a = make(t, put(1, "Milk"), click(2), put(1, "Eggs"), *[both] * 4)
+    task, questions = asked(a, "add milk and eggs to the shopping list", answer)
+    assert sum("may not be saved" in q for q in questions) == 1 and t.did.count(button) == 1 + (answer == "yes"), (questions, t.did)
+
+
+def test_a_change_that_shows_up_elsewhere_is_believed(make):
+    t = screen([("textfield", "Pressure", "4"), ("button", "Write it down", ""), ("text", "4 bar", "")])
+    real = t.set_text
+
+    def set_text(obs, e, text):
+        real(obs, e, text)
+        t.rows[2][1] = f"{text} bar"
+
+    t.set_text = set_text
+    task, questions = asked(make(t, put(1, "7"), CHANGED), "change the pressure to 7")
+    assert task.outcome == "done" and not questions, task.result
+
+
+def test_the_buttons_of_a_list_are_no_reason_to_doubt(make):
+    t = screen([("textfield", "Limit", "4"), ("button", "Adjust clay", ""), ("button", "Adjust glaze", "")])
+    task, _ = asked(make(t, put(1, "7"), {"done": "I changed the limit to 7."}), "change the limit to 7")
+    assert task.outcome == "done", task.result
+
+
+def test_the_button_of_another_form_is_not_offered_for_a_change(make):
+    t = screen([("textfield", "Pressure", "4"), ("button", "Note it", ""), ("textfield", "Name", ""), ("button", "Save", "")])
+    task, questions = asked(make(t, put(1, "7"), *[CHANGED] * 4), "change the pressure to 7")
+    assert "Save" not in " ".join(questions), (questions, t.did)
 
 
 @pytest.mark.parametrize("key", ["return", "cmd+s"])

@@ -31,7 +31,7 @@ _WISH = re.compile(rf"\b(inside|outside)\b(?! (of|the|a|my|our|town|london|city)
                    rf"\bat the (bar|counter)\b(?=\W*$|[,.;]| (please|for|and|at \d|tonight|tomorrow)\b){_NAMES}", re.I)
 _NEGATION = re.compile(r"\b(not|no|nothing|nowhere|never|except|without|avoid|hates?|forget|skip|drop|too|"
                        r"instead of|rather than|"
-                       r"cannot|but)\b|n.t\b", re.I)
+                       r"cannot|but)\b|(?:n['’]t|cannot)\b", re.I)
 # "Outside is too cold" and "it is raining outside" are remarks.
 _REMARK = re.compile(r"\W*(is|isn.t|was|are|would|will|won.t|gets|looks|seems)\b"
                      r"(?! (be )?(fine|good|ok|okay|great|better|best|nice|perfect|lovely)\b)", re.I)

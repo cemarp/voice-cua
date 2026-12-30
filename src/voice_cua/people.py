@@ -288,7 +288,7 @@ _MADE = re.compile(r"\b(table|booking|reservation|room|place|seats?|order)\b.{0,
                    r"\breference\W+(?=\S*\d)|\byou.?re (all )?(booked|set)\b", re.I)
 _NOT_MADE = re.compile(r"\b(not|no longer|until|once|when|if|already|cannot|before|please|will|to be|fully|"
                        r"every|optional|"
-                       r"instantly|by (e-?mail|text|phone|sms))\b|n.t\b|\?", re.I)
+                       r"instantly|by (e-?mail|text|phone|sms))\b|(?:n['’]t|cannot)\b|\?", re.I)
 _TO_GO = re.compile(r"\W*(book|reserve|confirm|finish|complete|submit|place|pay)\b", re.I)
 
 
