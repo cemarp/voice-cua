@@ -1010,6 +1010,91 @@ def only_fills(request: str) -> bool:
     return bool(_ONE_FIELD.search(request) or _FILL_ONLY.search(_plainly(request)))
 
 
+_LEAVES_OPEN = _re(r"\b(fill\w*|typ(e|ed|ing)|drafts?|prepar\w+|prefill|paste|compose|yet|myself|find|filter|search|"
+                   r"sort|preview|calculat\w+|convert|work out|look up|show|check|(but|and) (don['’]?t|do not)|"
+                   r"without (\w+ing)|(form|application|report|request)\b.{0,40} (ready|started)|so i can|"
+                   r"(complete|in|into) the (form|fields|boxes))\b")
+_OBJECTS = _re(r"\b(please (enter|type|choose|select|pick|give|use|fill|tick|tell|add|write|complete|correct|provide)|"
+               r"digits only|only digits|\w+ digits\b|must|use the form|for example|required|can only|"
+               r"^\W*(pick|choose|select|enter|type|tell us|give|say)|missing|format)\b")
+_WAITS = _re(r"\b(wait|hold on|moment|processing|checking|reference|we.ll|we will|be in touch|request(ed)? (number|no)|"
+             r"requested|booked|reserved|see you|expect you)\b")
+
+_TOOK_IT = _re(r"\b(order|booking|ticket|case|request|confirmation) (number|no\.?|id)?\W*\w*\d|"
+              r"\b(is|are|has been|have been) (now )?(registered|arranged|enrolled|open|on (its|the) way)\b|"
+              r"^\W*your (visit|appointment|table|order|delivery|class|place) is (on|at|for)\b")
+
+
+# "Open the contact form and put my name as Lee Park" names the form and what goes in it, and nothing that sends it.
+_OPENS_FORM = _re(r"^\W*(please |can you |could you )?(open|go to|bring up|pull up|get) (up )?(the|a|an|my|that|this) "
+                  r"([\w'’-]+ ){0,3}form\b(?!.*\b(send|submit|book|order|ask|request|report|register|enrol\w*|sign|"
+                  r"apply|save|add|file|post|confirm|finish|complete|place|reserve|buy|pay)\b)")
+
+
+def leaves_open(texts: list[str]) -> bool:
+    """Whether the user may want a form filled in and no more, or only something worked out with it."""
+    return any(_LEAVES_OPEN.search(t) or _ONE_FIELD.search(t) or _OPENS_FORM.search(t) for t in texts)
+
+
+_BESIDE = _re(r"\W*(test|send (a |me a )?test|preview|manage|continue shopping|next (song|track)|"
+              r"change (my |your |the )?(password|photo|picture|avatar|e-?mail|plan|theme)|"
+              r"more|fewer|less|increase|decrease|plus|minus|one (more|less|fewer)\W*$|up|down|"
+              r"search|find|filter|no|new|"
+              r"save (this |my |the )?search|(e-?mail|notify|alert) me|"
+              r"(proceed to )?check ?out|(sign|log) ?(in|out|off))\b|\W*$")
+_ENDS = _re(r"\W*(next|continue|proceed|carry on|go on|go to|on to|check my|check the|review|read|choose|pick|"
+            r"send|submit|book|order|ask|request|report|register|enrol|sign up|enter|apply|finish|confirm|complete|"
+            r"done|save|add|create|place|reserve|update|record|that.s|one (more|last) (thing|step|question))\b")
+
+
+def unsent(obs: Observation, filled: dict[str, str], known: set[str]) -> Element | None:
+    """The button that a form still waits for, if it is on screen as it was filled in and nothing seems to keep it.
+    A button that neither submits a form nor sounds like the end of one, such as "Chat with us", is not it."""
+    at = _still_there(obs, filled)
+    if len(at) < len(filled) or _maybe_kept(obs, filled, known, True) or _remarked(obs, at, filled):
+        return None
+    form = {obs.elements[n].form for n in at}
+    if len(form) != 1 or 0 in form:
+        return None
+    rest = obs.elements[at[-1] + 1:]
+    rest = rest[:next((n for n, e in enumerate(rest) if e.role == "heading"), len(rest))]  # another part of the page
+    ends = [e for e in rest if e.role == "button" and e.form in form and e.chosen is None
+            and e.value not in ("expanded", "collapsed") and not _ASIDE.match(e.label)
+            and not _KEEPS_NOTHING.match(e.label)
+            and not _BESIDE.match(e.label)]
+    sends = [e for e in ends if e.submits]
+    end = ends[0] if len(ends) == 1 else sends[0] if len(sends) == 1 else None
+    return end if end is not None and (end.submits or _ENDS.match(end.label)) else None
+
+
+def keeps_edit(label: str) -> bool:
+    """Whether a button beside a field that had a value already is the one that keeps the change."""
+    return bool(re.match(r"\W*(save|update|apply|submit|send|confirm|correct|changes?)(?! (password|photo|picture|"
+                         r"e-?mail|plan|payment|theme|search))\b", label, re.I))
+
+
+def still_in(obs: Observation, filled: dict[str, str], label: str) -> bool:
+    """Whether a form still holds all that was filled in, with the button that was pressed."""
+    return bool(filled) and len(_still_there(obs, filled)) >= len(filled) and any(
+        e.role == "button" and e.label == label for e in obs.elements)
+
+
+def accepted(obs: Observation, known: set[str]) -> bool:
+    """Whether a text that is new since the form was begun sounds as if it was taken."""
+    return any(not e.interactive and e.label not in known and (_WENT_WELL.search(e.label) or _WAITS.search(e.label))
+               for e in obs.elements)
+
+
+def objection(before: Observation, after: Observation) -> str:
+    """What a page newly says about a form that stayed open."""
+    texts = [e.label for e in _new(before, after) if not e.interactive]
+    if any(_WENT_WELL.search(t) or _WAITS.search(t) or _tells(t) for t in texts):
+        return ""
+    if any(_TOOK_IT.search(t) and not _DENIES.search(t) and not _OBJECTS.search(t) for t in texts):
+        return ""
+    return next((t for t in texts if _OBJECTS.search(t)), "")
+
+
 def forbids(texts: list[str], label: str) -> bool:
     """Whether the user said not to press this one, or not yet: "don't add it yet" for "Add line". "Before you save,
     set the color" is an order of steps, and "don't add the postage" is about something else."""

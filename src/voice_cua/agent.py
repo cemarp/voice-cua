@@ -88,6 +88,8 @@ class Task:
     sent: bool = False  # something was pressed that may have kept what was filled in, or the user was asked about it
     noted: dict[str, dict] = field(default_factory=dict)  # form -> what the request says about each of its fields
     righted: set[tuple[str, str]] = field(default_factory=set)  # details that were put right once
+    begun: int = 0  # how long the history was when the form was begun
+    sent_back: tuple[str, str] = ("", "")  # the same if only the end of the task depends on it
     refusal: tuple[str, str] = ("", "")  # the button that the page did not accept, and what it said about it
     settled: dict[tuple, bool] = field(default_factory=dict)  # a detail in doubt -> whether it stays as it is
     midway: set[str] | None = None  # after "Next": the buttons that were on the page before it
@@ -130,7 +132,7 @@ class Task:
         """The user said something else, so what was found out about the form no longer holds."""
         self.righted.clear()
         self.settled.clear()
-        self.refusal, self.midway = ("", ""), None
+        self.refusal, self.sent_back, self.midway = ("", ""), ("", ""), None
         self.closed, self.over = {}, False
 
     @property
@@ -488,6 +490,8 @@ class Agent:
                     return self._offer(task, obs, button, out["done"])
                 if self._may_be_lost(task, out["done"]):
                     return
+            if self._left_unsent(task, out["done"]):
+                return
             with self._cv:
                 self._check()  # a new instruction may have arrived while the model was finishing
                 self._finish_locked("done", out["done"] + self._footnote(task, obs, closing))
@@ -611,6 +615,32 @@ class Agent:
         return found + [(r, "") for r in rows if r.kind == "text" and r.label in task.filled
                         and r.label not in task.had and task.filled[r.label] == r.value
                         and details.made_up(r.value)]
+
+    def _left_unsent(self, task: Task, report: str) -> bool:
+        """End with the plain truth if the form is still open as it was filled in, or as the page sent it back."""
+        if not (task.filled or task.sent_back[0]) or self._sent_before(task) or self._leaves_it(task, report) or (
+                claims.leaves_open([task.request, *task.added])):
+            return False
+        obs = self._settle()  # the page may have taken it while the model was thinking
+        label, said = task.sent_back if not task.filled else ("", "")
+        if task.filled:
+            e = claims.unsent(obs, task.filled, task.known)
+            if e is None or set(task.filled) <= task.had and not claims.keeps_edit(e.label):
+                return False  # a setting may count as soon as it is changed
+            text = f'I filled in the form, but did not press "{e.label[:60]}", so it is not finished.'
+            if e.label in _pressed(task, task.begun):
+                if claims.accepted(obs, task.known):
+                    return False
+                text = (f'I pressed "{e.label[:60]}", but the form is still open, so it may not be finished. '
+                        "Please check it.")
+        elif claims.still_in(obs, task.last, label) and any(o.label == said for o in obs.elements):
+            text = f'I pressed "{label[:60]}", but the form is still open. It says: "{said[:120]}"'
+        else:
+            return False
+        with self._cv:
+            self._check()
+            self._finish_locked("failed", text)
+        return True
 
     def _wrong_in_form(self, task: Task, obs: Observation) -> bool:
         """Correct a form that was filled in and is still open, before the task is reported as finished."""
@@ -1395,6 +1425,7 @@ class Agent:
                 task.shapes.add(_shape(before, at))
                 if not task.filled:
                     task.known, task.had = {o.label for o in before.elements if not o.editable}, set()
+                    task.begun = len(task.history)
                 task.filled.pop(at.label, None)
                 if now.strip() and now != at.value:
                     task.filled[at.label] = now
@@ -1422,7 +1453,11 @@ class Agent:
             task.sent = False
             return
         task.sent = task.sent or bool(task.filled) or step["do"] in ("fill", "type")
+        task.sent_back = ("", "")
         if task.filled:
+            if details.is_final(e) and not news and claims.still_in(after, task.filled, e.label):
+                if said := claims.objection(before, after):
+                    task.sent_back = e.label, said
             now = {(k, v.lower()) for k, v in task.filled.items()}
             task.kept |= now
             task.presses += 1
@@ -1643,9 +1678,9 @@ def _taken(before: Observation, after: Observation, entry: dict[str, str], news:
     return news or any(len(v) > 1 and v != "yes" and v.lower() in x for v in entry.values() for x in texts)
 
 
-def _pressed(task: Task) -> set[str]:
+def _pressed(task: Task, since: int = 0) -> set[str]:
     """The labels of the controls used so far."""
-    return {m[1] for h in task.history if " -> " in h and _LEFT_OUT not in h and _HELD not in h
+    return {m[1] for h in task.history[since:] if " -> " in h and _LEFT_OUT not in h and _HELD not in h
             and not re.search(r"-> (failed|refused|skipped)", h) and (m := re.search(r'"([^"]+)"', h.split(" -> ")[0]))}
 
 

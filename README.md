@@ -92,6 +92,8 @@ Fixed rules in code, not the model, decide these:
   unclear, the agent stops and says so.
 - If an entry or change is typed in and not saved, the agent asks once whether to press the button that saves it, or says that it may not be
   saved. It does not notice every case.
+- A form that is still open as it was filled in, or that the page sent back with an objection, is reported as not finished, with the button that
+  was not pressed or what the page said. The agent does not press anything because of this rule. It does not notice every case.
 - After a request for a table, "booked" is refused unless the screen says so or you agreed to the final step.
 - A second such step is announced as "again", and one your request never mentioned is marked as such.
 - Password fields are never filled in. While a password prompt is open, it can only open apps and links.
@@ -120,6 +122,27 @@ Use it where a mistake can be undone.
 Measured on an M5 with 32 GB, while other heavy jobs were running, so the times are likely on the slow side. Each task is
 a spoken or typed command on a small test page. It passes only if the page ends in the right state and the agent finishes
 properly. Scores move by one or two tasks between runs.
+
+### Forms that were filled in but never sent
+
+The agent used to say "done" while the form was still open: it had not pressed the last button, or the page had refused the form. It now says so:
+"I filled in the form, but did not press "Save stop", so it is not finished." It does not finish the form for you, and it stays quiet when you only
+asked to have a form opened or filled in. This changes what it reports, not how many tasks it completes.
+
+All 22 known sets, typed, one run each. The tasks were seen during development, so this shows whether something broke, not how it does on new pages:
+
+| 353 known tasks | `28ab5f0` | With this change |
+|---|---|---|
+| Whole task passed | 207 | 207 |
+| Said "done" when it was not | 50 | 33 |
+| Could not confirm a step | 23 | 24 |
+
+- The new report came up in 19 tasks. In 18 of them the old version had said "done" although the task was not completed.
+- No set lost more than one task. Four tasks newly ended in a false "done". This change can only turn a "done" into "not finished", so it did not cause them.
+- A test run on an earlier build called "open the contact form and put my name as Lee Park" unfinished. That was fixed before the run above, so
+  this set (held-out) no longer counts as unseen for this rule.
+- In 87 scripted scenarios in Chrome, three results differ from the old version. All three were a false "done" on a form of several steps.
+- It has not been tested on new unseen pages.
 
 ### Starting over after a form was sent
 
