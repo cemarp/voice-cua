@@ -54,6 +54,30 @@ def on_now(e: Element) -> bool:
     return e.value in ("checked", "selected") or bool(e.chosen)
 
 
+_STATES = re.compile(r"\b(is|are|was|were|has|have)\b", re.I)
+
+
+def _one_each(r: Row, obs: Observation) -> bool:
+    """Whether each on/off button is about a record of its own, such as "Gwen Pryor is here" in every row of a
+    register, and they are no choice between answers, such as "30 min" and "60 min"."""
+    words = [o.split() for o in r.options]
+    if len(words) < 2:
+        return False
+    most = min(map(len, words)) - 1  # something has to be left that tells them apart
+    head = next((n for n in range(most + 1) if len({w[n].lower() for w in words}) > 1), most)
+    tail = next((n for n in range(most - head + 1) if len({w[-1 - n].lower() for w in words}) > 1), most - head)
+    if not head + tail:
+        return False
+    if tail and _STATES.search(" ".join(words[0][-tail:])):
+        return True
+    others = [o.label for o in obs.elements if o.interactive and o not in r.at]
+
+    def named(n: str) -> bool:
+        return any(re.search(rf"(?<!\w){re.escape(n)}(?!\w)", o, re.I) for o in others)
+    # "Star Cobb Green" beside "Open Cobb Green", and not "Cobb Green" itself
+    return all(named(" ".join(w[head:len(w) - tail])) for w in words) and not any(map(named, r.options))
+
+
 def form(obs: Observation, button: Element | None = None) -> list[Row]:
     """The questions of the form that a button belongs to, and any choice elsewhere of what the page is showing."""
     rows: list[Row] = []
@@ -84,6 +108,7 @@ def form(obs: Observation, button: Element | None = None) -> list[Row]:
             now, options = _split(e.value)
             rows.append(Row(e.label, now, options, [e], "list" if options else "text"))
     rows = [r for r in rows if not any(n > 1 and r is groups[k] for k, n in several.items())]  # they are not a choice
+    rows = [r for r in rows if not (r.kind == "buttons" and r.at[0].role == "button" and _one_each(r, obs))]
     return [r for r in rows if r.label and not _about_time(r) and not (r.kind == "buttons" and len(r.at) < 2)]
 
 

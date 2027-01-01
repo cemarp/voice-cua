@@ -388,3 +388,41 @@ def test_only_hours_that_were_filled_in_now_are_corrected(make, filled, want):
     steps = [put(1, "Roof"), *([put(2, "30")] if filled else []), click(3)]
     asked(counting(noting(make(t, *steps, *[OK] * 3), Job="Roof"), 0.5), "log half an hour on the job Roof")
     assert t.sent == want, t.did
+
+
+def switches(*labels, on=()):
+    return [("button", name, "", {"chosen": name in on}) for name in labels]
+
+
+@pytest.mark.parametrize("labels, others", [
+    (["Owen Pryor is here", "Gwen Pryor is here", "Rafi Bloom is here"], ["Edit Owen Pryor"]),
+    (["Owen Pryor is here", "Gwen Pryor is here"], []),
+    (["Star Cobb Green", "Star Thornby Mill"], ["Open Cobb Green", "Open Thornby Mill"]),
+    (["Mark Owen as paid", "Mark Gwen as paid"], ["Edit Owen", "Edit Gwen"])])
+@pytest.mark.parametrize("on", [0, 1])
+def test_a_button_for_each_record_is_no_choice_between_them(labels, others, on):
+    obs = page(*switches(*labels, on=labels[:on]), *[("button", o) for o in others])
+    assert not [r for r in details.form(obs) if r.kind == "buttons"]
+
+
+@pytest.mark.parametrize("labels, others", [
+    (["30 min", "60 min", "90 min"], ["Book"]), (["Indoor", "Outdoor"], ["Edit Indoor", "Edit Outdoor"]),
+    (["Room A", "Room B"], ["Book"]), (["Owen Pryor", "Gwen Pryor"], ["Edit Owen Pryor", "Edit Gwen Pryor"]),
+    (["Small", "Small"], ["Book"])])
+@pytest.mark.parametrize("on", [0, 1])
+def test_buttons_that_are_one_choice_stay_one(labels, others, on):
+    obs = page(*switches(*labels, on=labels[:on] if len(set(labels)) > 1 else []), *[("button", o) for o in others])
+    assert [r.options for r in details.form(obs) if r.kind == "buttons"] == [labels]
+
+
+def test_opening_somebody_to_change_them_does_not_mark_them_as_here(make):
+    def pressed(t, e):
+        t.opened.append(e.label)
+        t.rows = [["text", "Editing", "", {}]]
+    t = desk([("button", "New member", ""), ("button", "Owen Pryor is here", "", {"chosen": False}),
+              ("button", "Edit Owen Pryor", ""), ("button", "Gwen Pryor is here", "", {"chosen": False}),
+              ("button", "Edit Gwen Pryor", "")], pressed)
+    t.opened = []
+    a = noting(make(t, click(5), *[OK] * 4), Selected="Gwen Pryor is here")
+    asked(a, "Gwen Pryor is moving from soprano to alto")
+    assert t.opened == ["Edit Gwen Pryor"]

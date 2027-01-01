@@ -138,8 +138,10 @@ The agent could open the wrong record, leave a number at 1, or fill in a number 
   anything was sent, for a number that started at 0 or 1, and if the model clearly agrees that your number fits better. Otherwise it is left alone.
 - **Hours and minutes:** "half an hour" is no longer saved as 30 hours, if the model agrees.
 - **Made-up numbers:** a small number in an optional "number" field that you did not mention is cleared.
+- **Buttons that belong to other records:** in a list where every row has its own on/off button, such as "Gwen Pryor is here", those buttons are no
+  longer read as one question of the form. The code used to press one of them while it corrected somebody's details, which marked them as present.
 
-The 22 known sets, typed, one run each. This shows whether something broke, not how it does on new pages:
+The 22 known sets before that last point was added, typed, one run each. This shows whether something broke, not how it does on new pages:
 
 | 353 known tasks | `9755b74` | With this change |
 |---|---|---|
@@ -155,9 +157,11 @@ The 22 known sets, typed, one run each. This shows whether something broke, not 
   Six sets ran again on both versions on January 1, because the model and the pages use today's date. On those six, both versions passed the same
   number of tasks. The other 16 sets ran just before a last small change to one hint, which can only affect requests in the sets that ran again.
 - **The earlier drop from 37 to 21 false "done" reports is less certain than it looked.** That run used a random port. The same code gives 30 here.
-- **Still wrong:** somebody is marked as present when only their details were to change (`dd_gwen`, now at least without a second entry for them), a
-  tick that nobody asked for (`dd_signalbox`), a low-stock warning that is changed instead of the stock count (`dn_glaze`), and a count that saves at
-  once outside a form (`db_plates`).
+- **The buttons of other records, added after that run:** the one set with such a page (`detail-dev`, 24 tasks) went from 18 to 19 passed tasks and
+  from 2 to 1 false "done" reports, same port and same day. Only `dd_gwen` changed. The other 21 sets were not run again: of all 122 test pages, as
+  they first open, only that page is read differently. This has not been tested on new unseen pages either.
+- **Still wrong:** a tick that nobody asked for (`dd_signalbox`), a low-stock warning that is changed instead of the stock count (`dn_glaze`), and a
+  count that saves at once outside a form (`db_plates`).
 
 ### Forms that stopped part way
 
