@@ -1117,6 +1117,81 @@ def forbids(texts: list[str], label: str) -> bool:
     return bool(mine)
 
 
+_TO_SEND = r"(?:send|submit|file|hand in)(?:ting|ing)?|filing|handing in"
+_GETS_READY = _re(rf"^\W*(?:{_POLITE.pattern})"
+                  r"(?:get (?:\w+\W){1,8}?ready\b|have (?:\w+\W){1,8}?ready\b|fill (?:\w+ ){0,5}?(?:in|out|up)\b|"
+                  r"prepare\b|pre-?fill\b|draft\b|write (?:up|out)\b|make out\b|start (?:filling|preparing)\b)")
+_IT = r"(?: (?:it|this|that|(?:the|this|that|my|our) (?P<what>\w+)))"
+_STOP = (r"(?: (?:off|in|out|away|just|yet|later|for now|right now|now|please|though|actually))*"
+         r"(?=\W*$|\s*[.,;!?]|\s+(?:but|because|and|so|i|i['’]\w+|for (?:me|us)|"
+         r"(?:until|before|as|since|when) (?:i|we))\b)")
+_KEPT_BACK = (
+    _re(rf"\b(?:leave|keep){_IT}(?: [\w'’]+){{0,4}}? for (?:me|us) to (?:{_TO_SEND})\b"),
+    _re(rf"\bleave the (?:{_TO_SEND}|submission)(?: [\w'’]+)? (?:to|for) (?:me|us)\b"),
+    _re(rf"\b(?:do not|don['’]?t|without|stop (?:just |right )?before(?: you)?|wait before|hold off(?: on)?)"
+        rf"(?: actually)? (?:{_TO_SEND}){_IT}?{_STOP}"),
+    _re(rf"\b(?:i['’]?ll|i will|i['’]?m going to|i am going to|let me|i['’]?d rather) (?:{_TO_SEND}){_IT}"
+        rf"(?: off)?(?: later)? (?:myself|on my own){_STOP}"),
+    _re(rf"\blet me (?:{_TO_SEND}){_IT}{_STOP}"))
+_PAPER = _re(r"request|report|application|claim|booking|entry")
+# "Don't send it" and "I'll send it in myself" may be about the thing itself.
+_GOODS = _re(r"\b(collect|pick\w* ?up|deliver\w*|by post|in store|come (by|in|over)|fetch|grab|repair|return|warranty|"
+             r"trade.?in|swap|exchange|replacement|donat\w+|label|parcel|package|courier|order|buy)\b")
+_SENDS_OFF = _re(r"\W*(?:yes,? )?(?:send|submit|file|post|publish|lodge|hand in|place order|finish|complete)\b"
+                 r"(?! (?:\w+ )?(?:code|photo|picture|test)\b)|.*\b(?:and|&) (?:send|submit)\b")
+# In "there is a receipt, I'll send it myself" and "I closed it without sending it", something else was mentioned last.
+_ASIDE_FIRST = _re(r"[,.;]\s*(?!leave it\b)\w[^,.;]*[,.;]?\s*$")
+_ANOTHER_JOB = _re(r"(?:^\W*|\b(?:and|then) )(?:then |please )?"
+                   r"(?:send|submit|post|file|apply|book|register|order|hand|get|fill|prepare|draft|write|make)\b")
+_STILL_NOT = _re(rf"\b(?:not|never|don['’]?t|did you|have you|(?:until|before) i)(?:['’]ve| have)?(?: \w+)?"
+                 rf" (?:{_TO_SEND}|sent|submitted|filed|do|press|hit|click)\b")
+_CONTENT_FOLLOWS = _re(r"\b(says?|saying|tell|telling|reads?|explain(ing)?|"
+                       r"ask(ing)? (\w+ )?(why|if|whether|when|not to)|"
+                       r"let(ting)? \w+( \w+)? know)\b|"
+                       r"\b(message|note|text|comment|email|reminder)\b[^.,;]*?( that\b|:)|:")
+
+
+def kept_back(texts: list[str], label: str) -> bool:
+    """Whether the user wants a form made ready and keeps the sending for themselves, and this button seems to be
+    that, also if it uses another word: "get it ready, but leave it for me to send off" and "File report". It has to
+    be plain, because the button is refused then. In doubt the user is asked before it is pressed, as always, so
+    whatever they say later ends it, unless they say again not to."""
+    if not texts or not _SENDS_OFF.match(label) or any(not _STILL_NOT.search(t) for t in texts[1:]):
+        return False
+    request = texts[0]
+    if told := _CONTENT_FOLLOWS.search(request):
+        request = request[:told.start()]  # the rest may be what to write
+    if not (ready := _GETS_READY.search(request)):
+        return False
+    for n, pattern in enumerate(_KEPT_BACK):
+        for m in pattern.finditer(request):
+            before, what = request[ready.end():m.start()], m.groupdict().get("what")
+            if (re.search(r"(\b(not|never|no need to|\w+n['’]t|dont)( \w+){0,3}|"
+                          r"\b(if|unless|in case|otherwise|or else|should|when|whenever)\b[^.;!?]*|"
+                          r"\b(they|he|she|we|people|why)) *$", before, re.I)  # "don't leave it for me to send"
+                    or what and what.lower() != "form" and not (  # "I'll send the photos myself"
+                        _PAPER.fullmatch(what) and re.search(rf"\b{what}\b", request[:m.start()], re.I))
+                    or (n == 3 or m[0].lower().startswith("without")) and _ASIDE_FIRST.search(before)
+                    or _ANOTHER_JOB.search(before.lstrip()) or n != 1 and _GOODS.search(request)
+                    or re.search(r"\b(then|after that|afterwards|go ahead)\b", request[m.end():], re.I)
+                    or _ANOTHER_JOB.search(" and " + request[m.end():].lstrip(" ,.;!")) or re.search(
+                        rf"\b(?:and|then) (?:{_TO_SEND})\b", request[m.end():], re.I)):
+                continue
+            return True
+    return False
+
+
+_UNSENT = _re(r"(\b(not|never|to)|n['’]t)( yet)?( been| be)?( yet)? "
+              r"(sent|submitted|filed|lodged|handed in|pressed?|clicked)\b")
+_WENT_OFF = _re(r"\b(sent|submitted|filed|lodged|handed in|pressed|clicked)\b")
+
+
+def says_ready(report: str) -> bool:
+    """Whether a report says itself that the form is not sent yet."""
+    rest = _UNSENT.sub(" ", report)
+    return not _WENT_OFF.search(rest) and (rest != report or bool(re.search(r"\b(ready|for you to)\b", report, re.I)))
+
+
 def remarked(obs: Observation, filled: dict[str, str]) -> bool:
     """Whether the page seems to keep the fields by itself, or to have kept them already."""
     at = _still_there(obs, filled)

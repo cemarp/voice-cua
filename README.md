@@ -94,6 +94,9 @@ Fixed rules in code, not the model, decide these:
   saved. It does not notice every case.
 - A form that is still open as it was filled in, or that the page sent back with an objection, is reported as not finished, with the button that
   was not pressed or what the page said. The agent does not press anything because of this rule. It does not notice every case.
+- If you plainly ask to have a form made ready and keep the sending for yourself ("but leave it for me to send off"), a button that sends it is
+  refused, even if it says "File report". When the wording is less clear, the agent asks before pressing, as always. Anything you say later ends
+  this, unless you repeat that it should not be sent.
 - After a request for a table, "booked" is refused unless the screen says so or you agreed to the final step.
 - A second such step is announced as "again", and one your request never mentioned is marked as such.
 - Password fields are never filled in. While a password prompt is open, it can only open apps and links.
@@ -122,6 +125,30 @@ Use it where a mistake can be undone.
 Measured on an M5 with 32 GB, while other heavy jobs were running, so the times are likely on the slow side. Each task is
 a spoken or typed command on a small test page. It passes only if the page ends in the right state and the agent finishes
 properly. Scores move by one or two tasks between runs.
+
+### "Leave it for me to send off"
+
+Asked to get a baggage report ready "but leave it for me to send off", the agent still offered to press "File report", and filed it after a yes. It
+only recognised the button if it used the same word, "Send". It now refuses such a button, and the final report names the button that is left for
+you if the model does not say itself that the form is not sent.
+
+The 22 known sets again, typed, one run each. This shows whether something broke, not how it does on new pages:
+
+| 353 known tasks | `8ca49c3` | With this change |
+|---|---|---|
+| Whole task passed | 207 | 208 |
+| Said "done" when it was not | 33 | 37 |
+| Could not confirm a step | 24 | 24 |
+
+- The baggage task (`lb_pushchair`) passed in this run and in 3 of 3 repeats on the final code. `8ca49c3` failed it in its full
+  run, and the version before that in 1 of 5 repeats.
+- The rule applies to four of the 353 requests. The other three (`lb_lamb`, `dn_headset`, `dn_ladder`) fail as before, for other reasons.
+- **The four extra false "done" reports are not from this change.** Eight tasks newly had one and four no longer did. The rule does not apply to any
+  of the eight. Repeated three times each, they gave 14 false reports on the old version and 12 on the new one.
+- No set lost more than one task.
+- The full run used the build just before the last wording changes. Those can only affect the four requests above, which were run again afterwards.
+- It has not been tested on new unseen pages. Reviewers found several wordings where earlier builds refused a form that should have been sent. Those
+  were fixed, but unusual wordings may still be misread. The agent then leaves the button for you, and you can tell it to go ahead.
 
 ### Forms that were filled in but never sent
 

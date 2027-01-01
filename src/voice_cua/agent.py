@@ -45,6 +45,8 @@ _LEFT_OUT = " -> left out, the request does not call for it"
 _SWITCHES = ("checkbox", "switch", "radio")
 REPEATABLE = ("scroll", "wait", "key")
 
+_OPENS = re.compile(r"\W*(log ?in|log ?on|sign ?in|search|find|go|look up)\b", re.I)
+
 
 @dataclass
 class Task:
@@ -88,6 +90,8 @@ class Task:
     sent: bool = False  # something was pressed that may have kept what was filled in, or the user was asked about it
     noted: dict[str, dict] = field(default_factory=dict)  # form -> what the request says about each of its fields
     righted: set[tuple[str, str]] = field(default_factory=set)  # details that were put right once
+    entered: bool = False  # something was filled in or chosen, so a button may be the last one of a form
+    left: str = ""  # the last button of a form, left for the user because they wanted to press it themselves
     begun: int = 0  # how long the history was when the form was begun
     sent_back: tuple[str, str] = ("", "")  # the same if only the end of the task depends on it
     refusal: tuple[str, str] = ("", "")  # the button that the page did not accept, and what it said about it
@@ -492,6 +496,9 @@ class Agent:
                     return
             if self._left_unsent(task, out["done"]):
                 return
+            if task.left and not claims.says_ready(out["done"]) and self._kept_back(task, task.left) and not (
+                    task.took_over or task.left in _pressed(task)) and any(o.label == task.left for o in obs.elements):
+                out["done"] = f'I filled in the form and left "{task.left[:60]}" for you to press.'
             with self._cv:
                 self._check()  # a new instruction may have arrived while the model was finishing
                 self._finish_locked("done", out["done"] + self._footnote(task, obs, closing))
@@ -625,7 +632,8 @@ class Agent:
         label, said = task.sent_back if not task.filled else ("", "")
         if task.filled:
             e = claims.unsent(obs, task.filled, task.known)
-            if e is None or set(task.filled) <= task.had and not claims.keeps_edit(e.label):
+            if e is None or self._forbidden(task, e) or (
+                    set(task.filled) <= task.had and not claims.keeps_edit(e.label)):
                 return False  # a setting may count as soon as it is changed
             text = f'I filled in the form, but did not press "{e.label[:60]}", so it is not finished.'
             if e.label in _pressed(task, task.begun):
@@ -823,7 +831,11 @@ class Agent:
         return None if e is None or e.label in self._used(task) or self._forbidden(task, e) else e
 
     def _forbidden(self, task: Task, e: Element) -> bool:
-        return claims.forbids([task.request, *task.added], e.label)
+        texts = [task.request, *task.added]
+        return claims.forbids(texts, e.label) or self._kept_back(task, e.label)
+
+    def _kept_back(self, task: Task, label: str) -> bool:
+        return task.entered and claims.kept_back([task.request, *task.added], label)
 
     def _not_through(self, task: Task, obs: Observation, report: str) -> bool:
         """Whether a form was refused, or left halfway, although it is reported as finished."""
@@ -1187,6 +1199,8 @@ class Agent:
                 step = {**step, "do": "click"}  # or it would be switched back
             if step["do"] == "click" and details.is_final(e):
                 if self._forbidden(task, e):
+                    if self._kept_back(task, e.label):
+                        task.left = e.label
                     said = "refused: the user said not to do that yet. If the rest is done, say what is ready"
                     task.history.append(f"{describe(step, e, beside)} -> {said}")
                     task.last_useless, task.last_kind = False, "refused"
@@ -1261,6 +1275,12 @@ class Agent:
             task.dead_kinds[step["do"]] = task.dead_kinds.get(step["do"], 0) + 1
             return self._count(task, step, what, obs)
         risk = _risk(task, step, e, obs, point)
+        if risk and (own := re.search(r'Return, which may trigger "(.+)"$', risk)) and self._kept_back(task, own[1]):
+            task.left = own[1]
+            task.history.append(f"{what} -> refused: the user said not to do that yet. If the rest is done, "
+                                "say what is ready")
+            task.last_useless, task.last_kind = False, "refused"
+            return self._count(task, step, what, obs)
         # A form that is still there with its text was probably refused: the question says so, and it may go again.
         if risk and risk not in task.refused and self._sends_more(task, obs, step, e):
             with self._cv:
@@ -1405,8 +1425,11 @@ class Agent:
         if after.signature() != before.signature() and (step["do"] in ("fill", "type") or e is not None and (
                 e.role in _SWITCHES or e.chosen is not None)):
             task.refusal = "", ""  # what was missing may be there now
+            task.entered = task.entered or not (e and re.search(r"\b(search|find|look up|filter)", e.label, re.I))
         elif details.is_final(e):
             task.refusal = "", ""
+            if _OPENS.match(e.label):
+                task.entered = False  # what was filled in only led to the next page
             known = {o.label for o in before.elements if o.role == "button"}
             begun = task.filled or any(o.form == e.form and o.role in _SWITCHES and _used(task, o)
                                        for o in before.elements if e.form)
