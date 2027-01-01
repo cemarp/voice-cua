@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass, field
 
 from . import plans
+from .actions import clipped
 from .safety import harmless
 from .types import Element, Observation
 
@@ -735,7 +736,11 @@ _KEEPS = _re(r"\W*(save|apply|update|keep|done|ok|set|confirm|remember)( (it|thi
              r"preferences|details|profile|choices?)))?\W*")
 _SAVES = _re(r"\W*save( (it|this|these|(my |the )?(changes?|settings|preferences|details|profile|choices?)))?\W*")
 # The user wants to finish it, or to look first.
-_HANDS_OFF = _re(r"\b(myself|i.ll|i will|let me|for me to|(stop|and leave) (there|it)|nothing else|"
+_HANDS_OFF = _re(r"\b(myself|(i.ll|i will)(?! (also )?(need|want|be|bring|arrive|come|collect|"
+                 r"pick (it|them) up|pay (in |by |on |at |with )?"
+                 r"(cash|card|arrival|the door))\b)|"
+                 r"let me(?! (know|have))|"
+                 r"for me to|(stop|and leave) (there|it)|nothing else|"
                  r"don['’]?t (click|press|touch|do)|do not (click|press|touch|do)|leave (it|the|that|everything))\b")
 _CHANGES = _re(r"(take|remove|delete|put|add|set|change|turn|switch|make|mark|rename|move|clear|cancel|update|edit|"
                r"unsave|save|star|unstar|book|order|buy|send|post|submit|enable|disable|replace|swap|renew|forget)\b")
@@ -1010,10 +1015,15 @@ def only_fills(request: str) -> bool:
     return bool(_ONE_FIELD.search(request) or _FILL_ONLY.search(_plainly(request)))
 
 
-_LEAVES_OPEN = _re(r"\b(fill\w*|typ(e|ed|ing)|drafts?|prepar\w+|prefill|paste|compose|yet|myself|find|filter|search|"
-                   r"sort|preview|calculat\w+|convert|work out|look up|show|check|(but|and) (don['’]?t|do not)|"
+_LEAVES_OPEN = _re(r"\b(fill\w*|typ(e(?! \d)|ed|ing)|drafts?|prepar\w+|prefill|paste|compose|yet|myself|find|"
+                   r"filter|search|"
+                   r"sort(?! (it|this|that|them|something|everything|me) out)|preview|calculat\w+|"
+                   r"convert|work out|look up|"
+                   r"check(?! (me |us |\w+ )?(in|out)\b)|"
+                   r"(but|and) (don['’]?t|do not)|"
                    r"without (\w+ing)|(form|application|report|request)\b.{0,40} (ready|started)|so i can|"
                    r"(complete|in|into) the (form|fields|boxes))\b")
+_SHOW = _re(r"(^|[.,;!?]|\b(and|then|please|just|you|to)) *show\b")  # not "on the breakfast show"
 _OBJECTS = _re(r"\b(please (enter|type|choose|select|pick|give|use|fill|tick|tell|add|write|complete|correct|provide)|"
                r"digits only|only digits|\w+ digits\b|must|use the form|for example|required|can only|"
                r"^\W*(pick|choose|select|enter|type|tell us|give|say)|missing|format)\b")
@@ -1033,7 +1043,7 @@ _OPENS_FORM = _re(r"^\W*(please |can you |could you )?(open|go to|bring up|pull 
 
 def leaves_open(texts: list[str]) -> bool:
     """Whether the user may want a form filled in and no more, or only something worked out with it."""
-    return any(_LEAVES_OPEN.search(t) or _ONE_FIELD.search(t) or _OPENS_FORM.search(t) for t in texts)
+    return any(p.search(t) for t in texts for p in (_LEAVES_OPEN, _SHOW, _ONE_FIELD, _OPENS_FORM))
 
 
 _BESIDE = _re(r"\W*(test|send (a |me a )?test|preview|manage|continue shopping|next (song|track)|"
@@ -1065,6 +1075,161 @@ def unsent(obs: Observation, filled: dict[str, str], known: set[str]) -> Element
     sends = [e for e in ends if e.submits]
     end = ends[0] if len(ends) == 1 else sends[0] if len(sends) == 1 else None
     return end if end is not None and (end.submits or _ENDS.match(end.label)) else None
+
+
+_RETREATS = _re(r"\W*(go back|back|previous|prev|return to|close|cancel|never ?mind|help|delete|remove|clear|"
+                r"reset|discard|undo|print|share|copy|upload|attach|dismiss|skip|chat|"
+                r"(load|learn|show|see|read) more|view|show|compare|edit|turn|listen|"
+                r"export|download|contact us|change (day|date|size))\b")
+_SAYS_TAKEN = _re(r"\b(booked|enrolled|submitted|reserved|registered|signed [\w ]{0,30}?\bup|ordered|requested|"
+                  r"arranged|lent)\b|\b(order|booking|request)( (is|was|has been))?( now)? placed\b|"
+                  r"\bplaced (the|an|your) order\b")
+_AS_ASKED = _re(r"\b(as|you|you.ve|you had|you have) (you )?(requested|ordered|arranged)\b|"
+                r"\bi(.ve| have)? placed\b(?! (the|an|your) order)")
+_NOT_TAKEN = _re(r"\b(not|never|yet|ready|to be|will|before|until|once|cannot)\b|n['’]t\b")
+_BUSY = _re(r"^\W*(contacting|connecting|processing|loading|sending|saving|submitting|checking|please wait|one moment|"
+            r"working on|just a (moment|second))\b[^.!?]{0,40}(\.\.\.|…)\W*$")
+
+
+_FINISHES = _re(r"\W*(send|save|set|submit|update|post|log ?in|sign ?in|add|apply|remove|delete|search)\b")
+
+
+_IS_FINAL = _re(r"\W*(register|join|enrol|book|reserve|order|create|confirm|complete|finish|done|pay|buy|request|"
+                r"place|reply|publish|sign me up|count me in)\b")
+
+
+def final(label: str) -> bool:
+    """Whether a press may have ended a whole form, so that what comes next is something else."""
+    return bool(_IS_FINAL.match(label) or finishes(label))
+
+
+def finishes(label: str) -> bool:
+    """Whether a button ends what was filled in, and does not lead on to the next part of a form."""
+    return bool(_FINISHES.match(label))
+
+
+_GOES_BACK = _re(r"\W*((go )?back|previous)( (a|one|to the (previous|last)))?( (step|page|question))?\W*$")
+
+
+def says_taken(report: str, quoted: str = "") -> bool:
+    """Whether a report claims that a form went through, as in "the visit is booked". A word that is `quoted` from
+    the request or from what was filled in says nothing: "the note says that she ordered a lamp"."""
+    report = _SAYS_TAKEN.sub(lambda m: "" if m[0].lower() in quoted.lower() else m[0], report)
+    return any(_SAYS_TAKEN.search(s) and not _AS_ASKED.search(s) and not _NOT_TAKEN.search(s)
+               for s in re.split(r"[.;!](?=\s|$)", report))
+
+
+def busy(obs: Observation) -> str:
+    """A text that says the page is still at it, such as "Contacting your bank..."."""
+    return next((e.label for e in obs.elements if not e.interactive and _BUSY.match(e.label)), "")
+
+
+def _last_button(obs: Observation, at: list[int]) -> Element | None:
+    """The only button that can take a part of a form further, below what was entered there."""
+    form = {obs.elements[n].form for n in at}
+    if len(form) != 1 or 0 in form:
+        return None
+    rest = obs.elements[at[-1] + 1:]
+    rest = rest[:next((n for n, e in enumerate(rest) if e.role == "heading"), len(rest))]
+    ends = [e for e in rest if e.role == "button" and e.form in form and e.chosen is None and e.enabled
+            and e.value not in ("expanded", "collapsed") and not _RETREATS.match(e.label)
+            and not _KEEPS_NOTHING.match(e.label)
+            and (not _BESIDE.match(e.label) or re.match(r"\W*find (a|an|my|your) ", e.label, re.I))]
+    sends = [e for e in ends if e.submits]
+    return ends[0] if len(ends) == 1 else sends[0] if len(sends) == 1 else None
+
+
+def _kept_by_page(obs: Observation, known: set[str]) -> bool:
+    return any(not e.interactive and e.label not in known and not _DENIES.search(e.label)
+               and (_tells(e.label) or _KEPT_BY_ITSELF.search(e.label)) for e in obs.elements)
+
+
+_STEP_NUMBER = _re(r"\b(step )?\d+ ?(of|/) ?\d+\b|^\W*(step )?\d+ ?[.:)·-] ?[a-z]")
+
+
+def _in_steps(obs: Observation, form: int) -> bool:
+    """Whether a page shows that it is one part of a longer form: a way back, or the number of the step."""
+    return any(e.role in ("button", "link") and e.form == form and _GOES_BACK.match(e.label)
+               or e.role == "heading" and _STEP_NUMBER.search(e.label)
+               or not e.interactive and re.fullmatch(r"\W*step \d+ (of|/) \d+\W*", e.label, re.I)
+               for e in obs.elements)
+
+
+def halfway(obs: Observation, filled: dict[str, str], chosen: set[str], put: dict[str, str], known: set[str],
+            stepped: bool, unsent_claim: bool, taken: bool) -> Element | None:
+    """Like `unsent`, for a step of a longer form, whatever its button is called, and also if something was only
+    chosen in it. `stepped`: there was a step before. `taken`: the report claims that the form went through.
+    `unsent_claim`: it claims that, and nothing was ever sent."""
+    at = _still_there(obs, filled)
+    if len(at) < len(filled) or _kept_by_page(obs, known) or _remarked(obs, at, filled):
+        return None
+    at = sorted({*at, *(n for n, e in enumerate(obs.elements) if e.label in chosen and (
+        e.value == "checked" or e.chosen))})
+    end = _last_button(obs, at) if at else None
+    if end is None or filled and _maybe_kept(obs, filled, known, True):
+        return None
+    steps = stepped and _in_steps(obs, end.form)
+    if filled:
+        return end if end.submits or steps or unsent_claim and len(filled) > 1 else None
+    if not taken:  # a tick may count at once, as on a list of things to do
+        return None
+    below = obs.elements[at[-1] + 1:obs.elements.index(end)]
+    if finishes(end.label) and not keeps_edit(end.label) or any(e.editable and not e.value.strip() for e in below):
+        return None
+    same_page = bool(put) and len(_still_there(obs, put)) >= len(put)
+    if not (steps or stepped and (end.submits or same_page)):
+        return None
+    return end if end.submits or _ENDS.match(end.label) else None
+
+
+def put_aside(obs: Observation, put: dict[str, str], used: set[str], known: set[str]) -> Element | None:
+    """The button that submits a form which still shows what was entered in it, if it was never pressed."""
+    if accepted(obs, known) or _kept_by_page(obs, known):
+        return None
+    for form in {e.form for e in obs.elements if e.form}:
+        at = [n for n in _still_there(obs, put) if obs.elements[n].form == form]
+        ends = [e for e in obs.elements if e.form == form and e.submits and e.role == "button" and e.enabled]
+        if len(at) > 1 and len(ends) == 1 and clipped(ends[0].label) not in used and not (
+                _KEEPS_NOTHING.match(ends[0].label) or _BESIDE.match(ends[0].label)
+                or re.search(r"\b(voucher|coupon|code)\b", ends[0].label, re.I)):
+            return ends[0]
+    return None
+
+
+_OPENS_RECORD = _re(r"\W*(edit|correct|change|amend|modify|fix)\b")
+_EDITED = _re(r"\b(i ((have|['’]ve) )?|i['’]ve |(has|have) been |(is|are) now )"
+              r"(corrected|changed|updated|edited|fixed|amended|set)\b")
+
+
+_SAVES_RECORD = _re(r"\W*(save|update)\b( (the |my |your )?(changes?|it|details|edits?))?\W*(.*)")
+
+
+def opened(e: Element, before: Observation, after: Observation) -> str:
+    """The button that saves a record which a press on "Edit ..." just opened."""
+    if not _OPENS_RECORD.match(e.label) or re.search(r"\bto\b", e.label, re.I):
+        return ""  # "Change to Pro" changes it at once
+    had, words = {o.label for o in before.elements}, set(re.findall(r"\w+", e.label.lower())[1:])
+    for o in after.elements:
+        if o.role == "button" and o.submits and o.label not in had and (m := _SAVES_RECORD.match(o.label)):
+            if (not m[5] or words & set(re.findall(r"\w+", m[5].lower()))) and any(
+                    f.form == o.form and f.editable and f.value.strip() for f in after.elements):
+                return o.label
+    return ""
+
+
+def answered(before: Observation, after: Observation, e: Element, put: dict[str, str]) -> bool:
+    """Whether a press may have sent what was filled in: the page now speaks of it, or the button is gone or off
+    while the fields are still there."""
+    values = [v.partition(" (options: ")[0].strip().lower() for v in put.values()]
+    said = [o.label.lower() for o in _new(before, after) if not o.interactive]
+    if any(v and v in s for s in said for v in [e.label.lower(), *values]):
+        return True
+    return bool(put) and len(_still_there(after, put)) >= len(put) and not any(
+        o.role == e.role and o.label == e.label and o.enabled for o in after.elements)
+
+
+def says_done_to_it(report: str) -> bool:
+    return bool(_EDITED.search(report)) and not _NOT_TAKEN.search(report)
 
 
 def keeps_edit(label: str) -> bool:

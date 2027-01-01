@@ -93,7 +93,8 @@ Fixed rules in code, not the model, decide these:
 - If an entry or change is typed in and not saved, the agent asks once whether to press the button that saves it, or says that it may not be
   saved. It does not notice every case.
 - A form that is still open as it was filled in, or that the page sent back with an objection, is reported as not finished, with the button that
-  was not pressed or what the page said. The agent does not press anything because of this rule. It does not notice every case.
+  was not pressed or what the page said. This includes a form of several steps that stopped part way, and a record that was opened for a change but
+  not changed. The agent does not press anything because of this rule. It does not notice every case.
 - If you plainly ask to have a form made ready and keep the sending for yourself ("but leave it for me to send off"), a button that sends it is
   refused, even if it says "File report". When the wording is less clear, the agent asks before pressing, as always. Anything you say later ends
   this, unless you repeat that it should not be sent.
@@ -125,6 +126,31 @@ Use it where a mistake can be undone.
 Measured on an M5 with 32 GB, while other heavy jobs were running, so the times are likely on the slow side. Each task is
 a spoken or typed command on a small test page. It passes only if the page ends in the right state and the agent finishes
 properly. Scores move by one or two tasks between runs.
+
+### Forms that stopped part way
+
+The agent could still say "done" on a form of several steps that it left before the end, or after only ticking a box or opening a record. It now
+reads the page for this: step numbers, a Back button in the same form, and a last button that was not pressed. It says so: "I filled in the form, but
+did not press "Reserve places", so it is not finished." It does not press the button for you, so this changes what it reports, not how many tasks it
+completes. If a page says it is still busy ("Contacting your bank..."), the agent waits up to 4 seconds, once, before it reports.
+
+The 22 known sets, typed, one run each. This shows whether something broke, not how it does on new pages:
+
+| 353 known tasks | `93b12bd` | With this change |
+|---|---|---|
+| Whole task passed | 208 | 208 |
+| Said "done" when it was not | 37 | 21 |
+| Could not confirm a step | 24 | 24 |
+
+- "Not finished" came up in 19 failed tasks, against 10 before. In all 19 the form really was still open.
+- Six tasks newly passed and six newly failed. Repeated three times each, five of the six worse ones did as well as on the old version or better. The sixth
+  (`wc_dishwasher`) passes or fails with the port number of the local test server, which is random and part of the page address the model sees. With
+  the ports swapped, both versions gave the other's result in 6 of 6 runs.
+- In 121 scripted pages in Chrome, six results differ from the old version. All six were a false "done" on a form that was not sent.
+- 21 false "done" reports are left. Most are other faults, which this change does not look for: a wrong or missing detail, the wrong record, or a wrong
+  answer read from a page. In three (`st_reading`, `st_books`, `lb_birch`) the form was still not sent.
+- The rule was written with these sets in view, and it has not been tested on new unseen pages. Reviewers found finished tasks that earlier builds
+  called unfinished. Those were fixed, but others may exist.
 
 ### "Leave it for me to send off"
 

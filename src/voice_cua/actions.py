@@ -186,6 +186,11 @@ def unsupported_numbers(answer: str, evidence: str) -> list[str]:
     return [n for n in digits.findall(answer) if n not in known and not all(p in known for p in re.findall(r"\d+", n))]
 
 
+def clipped(label: str) -> str:
+    """A label as it stands in the history."""
+    return _clip(label, 50)
+
+
 def describe(step: dict, e: Element | None = None, near: str = "") -> str:
     do, text = step["do"], step.get("text", "")
     name = f'{e.role} "{_clip(e.label or e.value, 50)}"' + (f" beside {near}" if near else "") if e else ""
