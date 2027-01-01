@@ -225,6 +225,8 @@ _EMPTY = frozenset("a an the of for to in on at by with and or is are be it its 
 def _stem(word: str) -> str:
     word = re.sub(r"['’]s?$", "", word.lower())
     for end in ("ing", "ers", "ies", "ed", "es", "er", "ly", "s", "y", "e"):
+        if word.endswith("ss") or end == "y" and re.search(r"[aeiou]y$", word):  # "class" and "classes", "stay"
+            break
         if word.endswith(end) and len(word) - len(end) >= 3:
             return word[:-len(end)]
     return word
@@ -254,12 +256,23 @@ _NAME_LABEL = _re(r"\b(name|by|who|customer|contact|person|member|student|owner|
 _PART_NAME = _re(r"\b(first|given|fore|christian|last|family|sur|nick|user|middle)[ -]?(name)?\b|initials")
 
 
+def with_article(name: str, request: str) -> bool:
+    """Whether the article may belong to a name. It does not in "The Lake Ride is too long", where it starts the
+    sentence."""
+    return bool(re.search(r"\b(names?|called|renam\w*|titles?|titled|spell\w*|correct\w*)\b", request, re.I)
+                or not re.search(rf"(^|[.!?]\s+){re.escape(name)}\s+(is|are|has|needs|should|was)\b", request)
+                or len(re.findall(re.escape(name.split(" ", 1)[-1]), request, re.I)) > 1)
+
+
 def _cut_name(r: Row, want: str, request: str) -> bool:
     """Whether the field has only a part of a name that was given in full."""
     now, full = r.value.split(), want.split()
     if not _NAME_LABEL.search(r.label) or _PART_NAME.search(r.label) or not now or not len(now) < len(full) <= 4:
         return False
-    if not all(w[:1].isupper() for w in full) or not re.search(rf"(?<!\w){re.escape(want)}(?!\w)", request, re.I):
+    if full[0].lower() == "the" and not with_article(want, request) or not all(
+            w[:1].isupper() for w in full):
+        return False
+    if not re.search(rf"(?<!\w){re.escape(want)}(?!\w)", request, re.I):
         return False
     return [w.lower() for w in now] in ([w.lower() for w in full[:len(now)]], [w.lower() for w in full[-len(now):]])
 
@@ -367,6 +380,42 @@ def _surname(r: Row, rows: list[Row]) -> str | None:
     return now[len(first[0]):].strip() or None if now.lower().startswith(first[0] + " ") else None
 
 
+_LENGTHS = [(_re(r"(?<!half )(?<!quarter of )(?<!quarters of )\ban hour\b(?! and)"), 1.0),
+            (_re(r"\ban hour and a half\b"), 1.5), (_re(r"\bthree[- ]quarters of an hour\b"), 0.75)]
+
+
+def in_minutes(r: Row, request: str) -> str | None:
+    """The hours that belong into a field which has the minutes instead: "0.5" for 30, after "half an hour"."""
+    now, said = _number(r.value), numbers(request) | {n for p, n in _LENGTHS if p.search(request)}
+    if (r.kind != "text" or now is None or now < 5 or now in said or not re.search(r"\bhours?\b", r.label, re.I)
+            or re.search(r"\bmin(ute)?s?\b", r.label, re.I) or not re.search(r"\bhours?\b", request, re.I)):
+        return None
+    if any(a * b == now for a in said for b in said if a > 1 and b > 1):
+        return None  # the total of more people or days
+    return f"{now / 60:g}" if now / 60 in said else None
+
+
+_MAY_BE_EMPTY = _re(r"\b(optional|if (it|there|you|they|he|she|any|known)\b.*)")
+_ID = _re(r"\b(number|no\.?)(?! of)\b")
+
+
+def unsaid(rows: list[Row], said: dict, request: str, seen: set[str] = frozenset()) -> list[Row]:
+    """The fields with a number that was made up: "1" as the running number of something that may have none. Most
+    numbers can be looked up or worked out, so this is only about small ones in a field for a number that names a
+    thing, which may stay empty and was not mentioned. The second reading of the request has to agree."""
+    found = []
+    for i, r in enumerate(rows, 1):
+        n = _number(r.value) if r.kind == "text" else None
+        about = _stems(_MAY_BE_EMPTY.sub(" ", r.label)) - {_stem("number")}
+        if (n and n < 10 and _MAY_BE_EMPTY.search(r.label) and _ID.search(r.label) and not about & _stems(request)
+                and str(said.get(str(i), "")).strip().lower().startswith(UNSAID)
+                and n not in _in_units(r.label, request) and not any(
+                    n in numbers(x) and about & _stems(x) for x in seen)):
+            found.append(r)
+    return found
+
+
+
 def amiss(rows: list[Row], said: dict, request: str) -> list[tuple[Row, str]]:
     """The questions whose answer on screen is not what the request says, with what it should be."""
     found = []
@@ -375,6 +424,9 @@ def amiss(rows: list[Row], said: dict, request: str) -> list[tuple[Row, str]]:
         want = " ".join(str(said.get(str(i), UNSAID)).split())
         if r.kind == "text" and not split and (whole := _whole_name(r, request)):
             found.append((r, whole))
+            continue
+        if _number(want) != _number(r.value) and (hours := in_minutes(r, request)):
+            found.append((r, hours))
             continue
         if last := _surname(r, rows):
             found.append((r, last))
@@ -421,6 +473,8 @@ def in_doubt(r: Row, want: str, request: str, again: bool = False) -> bool:
     if r.choices:
         return bool(r.value) and r.value in r.choices and _backed(
             r.value, [o for o in r.choices if o != r.value], request, r.label)
+    if in_minutes(r, request) == want:
+        return True  # it may be a total, or about something else
     n = _number(r.value)
     return n is not None and n in _in_units(r.label, request) | _worked_out(r.label, request)
 

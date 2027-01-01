@@ -1,0 +1,390 @@
+# ruff: noqa: F811
+"""The right record, the right number of things, and nothing that nobody said."""
+
+import threading
+
+import pytest
+from test_agent import asked, click, desk, make, noting, put  # noqa: F401
+
+from voice_cua import details, people, records
+from voice_cua.types import Element, Observation
+
+OK = {"done": "It was done."}
+
+
+def page(*rows):
+    """(role, label, value, more): one below the other, unless `at` says where."""
+    els = []
+    for i, (role, label, *rest) in enumerate(rows):
+        more = dict(rest[1]) if len(rest) > 1 else {}
+        y = more.pop("at", i) * 30
+        els.append(Element(i, role, label, rest[0] if rest else "", (i * 40, y, 30, 20),
+                           pressable=role in ("button", "link", "radio", "checkbox"),
+                           editable=role in ("textfield", "dropdown"), **more))
+    return Observation(1, "Chrome", "Page", (0, 0, 800, 600), els)
+
+
+def press(obs, n):
+    return {"do": "click"}, obs.elements[n], obs
+
+
+VAN = page(("button", "Change Cobb Green"), ("button", "Change Thornby Mill"), ("button", "Change Thornby Church"),
+           ("button", "Remove Thornby Mill"))
+MILL = "From now on the van gets to Thornby Mill at ten past eleven"
+
+
+def test_the_record_that_was_named_is_opened():
+    assert "Change Thornby Mill" in records.other_record(*press(VAN, 0), MILL)
+    assert records.other_record(*press(VAN, 1), MILL) is None
+
+
+@pytest.mark.parametrize("request_", [
+    "the stop before Thornby Mill should be at nine", "the stop under Thornby Mill is at nine now",
+    "swap Cobb Green and Thornby Mill", "change the van's times", "Thornby is at nine now",
+    "move every stop but Thornby Mill back by five minutes"])
+def test_another_record_may_be_meant(request_):
+    assert records.other_record(*press(VAN, 0), request_) is None
+
+
+@pytest.mark.parametrize("request_", ["Gwen Pryor's husband has a new number", "Gwen Pryor and her brother are altos",
+                                      "Gwen Pryor's number is the same as Tom's", "Gwen Pryor takes my shift",
+                                      "Maggie shares a room with Gwen Pryor", "it is led by Gwen Pryor now"])
+def test_a_relative_has_a_record_too(request_):
+    obs = page(("button", "Edit Tom Pryor"), ("button", "Edit Gwen Pryor"))
+    assert records.other_record(*press(obs, 0), request_) is None
+
+
+def test_the_details_of_one_record_are_no_list():
+    obs = page(("button", "Edit Contact details"), ("button", "Edit Gwen Pryor"))
+    assert records.other_record(*press(obs, 0), "Gwen Pryor has a new phone") is None
+    obs = page(("button", "Change date"), ("button", "Change seats"))
+    assert records.other_record(*press(obs, 0), "move my booking to Saturday and keep my seats") is None
+
+
+CHOIR = page(("button", "New member"), ("button", "Gwen Pryor is here", "", {"chosen": False}),
+             ("button", "Edit Gwen Pryor"), ("button", "Edit Owen Pryor"))
+
+
+MOVES = "Gwen Pryor is moving from soprano to alto"
+
+
+def test_somebody_who_is_there_already_is_not_added():
+    assert "Edit Gwen Pryor" in records.adds_instead(*press(CHOIR, 0), MOVES)
+    assert "Edit Gwen Pryor" in records.adds_instead(*press(CHOIR, 1), MOVES)
+    plain = page(("button", "Gwen Pryor is here"), ("button", "Edit Gwen Pryor"))
+    assert "Edit Gwen Pryor" in records.adds_instead(*press(plain, 0), MOVES)
+    assert records.adds_instead(*press(CHOIR, 2), MOVES) is None
+
+
+@pytest.mark.parametrize("request_", ["add Gwen Pryor as a new member", "Lena Voss is joining us", "Gwen Pryor is here",
+                                      "sign Gwen Pryor up again", "Gwen Pryor no longer sings with us",
+                                      "Lena Voss sings alto instead of Gwen Pryor now",
+                                      "add Lena Voss, Gwen Pryor is no longer singing", "Gwen Pryor turned up tonight"])
+def test_somebody_new_or_present(request_):
+    assert not any(records.adds_instead(*press(CHOIR, n), request_) for n in (0, 1))
+
+
+@pytest.mark.parametrize("button", ["New payment", "New lesson", "Add Gwen Pryor"])
+def test_something_else_for_somebody_in_the_list(button):
+    obs = page(("button", button), ("button", "Edit Gwen Pryor"))
+    assert records.adds_instead(*press(obs, 0), MOVES) is None
+
+
+@pytest.mark.parametrize("label, request_, wrong", [
+    ("Warn below, Blue glaze", "there are only seven tubs of blue glaze left", True),
+    ("Minimum stock, Blue glaze", "I always want seven tubs of blue glaze", False),
+    ("Warn below, Blue glaze", "warn me below seven tubs of blue glaze", False),
+    ("Price, Blue glaze", "the blue glaze goes up to seven pounds", False)])
+def test_a_limit_is_not_how_many_there_are(label, request_, wrong):
+    obs = page(("textfield", label, "4"), ("button", "Adjust Blue glaze"))
+    assert bool(records.only_a_limit({"do": "fill", "text": "7"}, obs.elements[0], obs, request_)) == wrong
+
+
+def test_an_article_is_no_new_name():
+    e, step = Element(1, "textfield", "Name of the ride", "Reservoir Ride", editable=True), {"do": "fill"}
+    said = "The Reservoir Ride is too long. Make it shorter"
+    for wanted in ("the band is The Kites, not Kites", "it's The Kites and not just Kites", "sign up our team The Kites",
+                   "put a The in front of the band name Kites"):
+        assert not records.only_an_article({**step, "text": "The Kites"}, Element(1, "textfield", "Band", "Kites"), wanted)
+    assert records.only_an_article({**step, "text": "The Reservoir Ride"}, e, said)
+    assert not records.only_an_article({**step, "text": "The Reservoir Ride"}, e, "rename it to The Reservoir Ride")
+    assert not records.only_an_article({**step, "text": "The Lake Ride"}, e, said)
+    show = details.Row("Name of the show", "Fair Lady")
+    assert details.amiss([show], {"1": "My Fair Lady"}, "My Fair Lady is on Saturday. Add it") == [(show, "My Fair Lady")]
+    row = details.Row("Name of the ride", "Reservoir Ride")
+    assert details.amiss([row], {"1": "The Reservoir Ride"}, said) == []
+
+
+@pytest.mark.parametrize("label, text, wrong", [("Name on the order", "4", True), ("Name", "Agent 47", False),
+                                                ("Album name", "1989", False), ("Room name or number", "4", False)])
+def test_a_number_is_no_name(label, text, wrong):
+    e, step = Element(9, "textfield", label, editable=True), {"do": "fill", "text": text}
+    assert bool(records.no_name(step, e, prints())) == wrong
+    assert records.no_name(step, e, page(("textfield", label))) is None
+
+
+@pytest.mark.parametrize("label, value, request_, want", [
+    ("Estimated hours", "30", "it takes about half an hour", "0.5"), ("Estimated hours", "90", "an hour and a half", "1.5"),
+    ("Estimated hours", "60", "it takes an hour", "1"), ("Estimated hours", "60", "it takes half an hour", None),
+    ("Estimated hours", "45", "three quarters of an hour", "0.75"),
+    ("Estimated hours", "30", "it takes thirty hours", None), ("Minutes", "30", "half an hour", None),
+    ("Opening hours", "30", "it is thirty minutes", None)])
+def test_hours_are_not_minutes(label, value, request_, want):
+    found = details.amiss([details.Row(label, value)], {"1": "not said"}, request_)
+    assert found == ([(details.Row(label, value), want)] if want else [])
+
+
+@pytest.mark.parametrize("value, request_", [("120", "twelve volunteers worked ten hours over two days"),
+                                             ("180", "sixty people worked three hours")])
+def test_a_total_is_worked_out(value, request_):
+    assert details.in_minutes(details.Row("Total hours", value), request_) is None
+
+
+def test_a_total_of_hours():
+    row = details.Row("Total hours", "120")
+    assert details.amiss([row], {"1": "120"}, "six of us worked two ten hour days") == []
+
+
+@pytest.mark.parametrize("label, value, request_, texts, gone", [
+    ("Running number (if it has one)", "1", "add two signal boxes in O gauge", [], True),
+    ("Running number (if it has one)", "1", "add it with running number one", [], False),
+    ("Running number (if it has one)", "4471", "add the engine", [], False),
+    ("Locker number (optional)", "7", "sign her up", ["Locker 7"], False),
+    ("Shirt number (optional)", "7", "the shirt number she had last season", [], False),
+    ("Number of nights (optional)", "3", "from Friday to Monday", [], False), ("Nights", "2", "Friday to Sunday", [], False),
+    ("Shirt number", "7", "sign her up", [], False), ("Children (optional)", "0", "two adults", [], False)])
+def test_a_number_that_was_made_up(label, value, request_, texts, gone):
+    row = details.Row(label, value)
+    assert details.unsaid([row], {"1": "not said"}, request_, texts) == ([row] if gone else [])
+    assert details.unsaid([row], {"1": value}, request_, texts) == []
+
+
+def test_days_in_the_plural():
+    evening = details.Row("Evening", "", ["Tuesday", "Wednesday"], kind="buttons")
+    assert details.amiss([evening], {"1": "Tuesday"}, "Spanish on Tuesdays") == [(evening, "Tuesday")]
+    for one, more in (("tray", "trays"), ("class", "classes"), ("key", "keys"), ("box", "boxes"), ("story", "stories"),
+                      ("staying", "stays"), ("played", "plays")):
+        assert details._stem(one) == details._stem(more)
+
+
+def test_a_table_for_the_dinner():
+    assert people.asked(["book a table for six on the terrace for the dinner in my calendar"]) == 6
+    assert people.asked(["book a table for six for my wife"]) is None
+
+
+def prints(n=1):
+    return page(("textfield", "Photo", "Harbour boats", {"form": 1}), ("button", "Fewer copies", "", {"form": 1, "at": 1}),
+                ("text", str(n), "", {"at": 1}), ("button", "More copies", "", {"form": 1, "at": 1}),
+                ("button", "Add to order", "", {"form": 1, "submits": True}))
+
+
+@pytest.mark.parametrize("request_, want", [
+    ("four copies of the harbour boats photo", 4), ("four copies of it, eight by ten", 4),
+    ("increase the copies by four copies", None), ("two more copies of it", None), ("it in 8 by 10", None),
+    ("four copies for me and two copies for Ann", None), ("it costs 4 pounds", None), ("at least four copies", None),
+    ("not four copies but two", None), ("change it from two copies to four", None), ("four copies, no, three", None),
+    ("four copies instead of two", None), ("a pack of four copies", None), ("four copies, one in blue", None),
+    ("we have four copies, print the poster", None), ("four copies arrived, order a new one", None),
+    ("are there four copies?", None), ("I like it. Can you order four copies?", 4), ("we need it, do four copies fit?", None), ("four glossy copies", None)])
+def test_how_many_are_ordered(request_, want):
+    found = records.miscounted(prints(), request_, 1, ["Harbour boats"])
+    assert [n for _, n in found] == ([want] if want else [])
+    assert records.miscounted(prints(3), request_, 1, ["Harbour boats"]) == []  # four more, or four in all
+
+
+@pytest.mark.parametrize("thing, request_, want", [
+    ("Signal box", "somebody has given the club two signal boxes", 2), ("pizza", "order two 12 inch pizzas", None),
+    ("running shoes", "order the size 9 running shoes", None), ("charging cable", "a type 2 charging cable", None),
+    ("Ann Reed", "a desk lamp, deliver it at four to Ann Reed", None), ("Milk", "make it three oat milks", None),
+    ("bulb", "order three 40 watt bulbs", None), ("Day pass", "book one three day pass for Ann", None),
+    ("Mug", "order twelve mugs", 12), ("Tea", "order two tea towels", None),
+    ("Apple", "order two apple juices for Ann", None), ("Sugar rose", "a birthday cake with twelve sugar roses", None),
+    ("Mug", "two mugs arrived broken, order a replacement, one is enough", None),
+    ("Mug", "order two mugs, a blue one and a red one", None), ("Night", "book it for three nights", 3)])
+def test_a_quantity_without_a_name(thing, request_, want):
+    obs = page(("textfield", "Product", thing, {"form": 1}), ("text", "Quantity:"),
+               ("button", "One less", "", {"form": 1, "at": 2}), ("text", "1", "", {"at": 2}),
+               ("button", "One more", "", {"form": 1, "at": 2}))
+    assert [n for _, n in records.miscounted(obs, request_, 1, [thing])] == ([want] if want else [])
+    assert records.miscounted(obs, request_, 1, []) == []
+
+
+def counting(a, n):
+    """Let the model find that `n` fits the request better than another number."""
+    a.model.prefers = lambda system, user, *_, **__: -2.0 if "Proposed" in user or f"\nA: {n}\n" in user else 2.0
+    return a
+
+
+def shop(n=1, by=1):
+    """A form with a number between two buttons. Every press of the last button is kept in `sent`."""
+    def rows():
+        return [["textfield", "Photo", "", {"form": 1}], ["button", "Fewer copies", "", {"form": 1}], ["text", str(n), "", {}],
+                ["button", "More copies", "", {"form": 1}], ["button", "Add to order", "", {"form": 1, "submits": True}]]
+
+    def pressed(t, e):
+        now = int(t.rows[2][1])
+        if e.label == "Add to order":
+            t.sent.append((t.rows[0][2], now))
+            t.rows = [["text", "Your order was placed", "", {}]]
+        else:
+            t.rows[2][1] = str(now + (by if e.label == "More copies" else -by))
+    t = desk(rows(), pressed)
+    t.sent = []
+    return t
+
+
+@pytest.fixture(autouse=True)
+def flat(monkeypatch):
+    """The fake screen has every control on a line of its own."""
+    real = records.counts
+
+    def counts(obs):
+        return real(Observation(obs.snapshot, obs.app, obs.window, obs.frame, [
+            Element(**{**e.__dict__, "frame": (e.frame[0], 0, *e.frame[2:])}) for e in obs.elements]))
+    monkeypatch.setattr(records, "counts", counts)
+
+
+def test_the_number_is_set_before_the_form_goes(make):
+    t = shop()
+    a = noting(make(t, put(1, "Harbour boats"), click(5), *[OK] * 4), Photo="Harbour boats")
+    task, questions = asked(counting(a, 4), "order four copies of the harbour boats photo")
+    assert t.sent == [("Harbour boats", 4)], (t.did, task.history)
+    assert task.outcome == "done"
+
+
+def test_a_number_far_away(make):
+    t = shop()
+    a = noting(make(t, put(1, "Harbour boats"), click(5), *[OK] * 4), Photo="Harbour boats")
+    asked(counting(a, 12), "order twelve copies of the harbour boats photo")
+    assert t.sent == [("Harbour boats", 12)], t.did
+
+
+def test_a_number_that_goes_up_in_steps_is_left_alone(make):
+    t = shop(0, by=5)
+    a = noting(make(t, put(1, "Harbour boats"), *[click(5)] * 2, *[OK] * 4), Photo="Harbour boats")
+    asked(counting(a, 8), "order eight copies of the harbour boats photo")
+    assert t.sent == [("Harbour boats", 0)], t.did
+
+
+def test_a_number_that_goes_up_in_steps(make):
+    t = shop(0, by=5)
+    a = noting(make(t, put(1, "Harbour boats"), click(5), *[OK] * 4), Photo="Harbour boats")
+    asked(counting(a, 20), "order twenty copies of the harbour boats photo")
+    assert t.sent == [("Harbour boats", 20)], t.did
+
+
+def test_a_question_changes_nothing(make):
+    t = shop(5)
+    asked(make(t, *[OK] * 4), "do we have three copies of the harbour boats photo")
+    assert not t.did
+
+
+def test_a_number_that_does_not_move(make):
+    t = shop()
+    real = t.press
+    t.press = lambda obs, e: None if "copies" in e.label else real(obs, e)
+    a = noting(make(t, put(1, "Harbour boats"), click(5), *[OK] * 6), Photo="Harbour boats")
+    task, _ = asked(counting(a, 4), "order four copies of the harbour boats photo")
+    assert len([d for d in t.did if d == "More copies"]) <= 2 and not t.sent
+
+
+def test_the_wrong_record_is_not_opened(make):
+    def pressed(t, e):
+        t.opened.append(e.label)
+        t.rows = [["text", "Editing", "", {}]]
+    t = desk([("button", "Change Cobb Green", ""), ("button", "Change Thornby Mill", "")], pressed)
+    t.opened = []
+    asked(make(t, click(1), click(2), *[OK] * 4), "open Thornby Mill to change it")
+    assert t.opened == ["Change Thornby Mill"]
+
+
+@pytest.mark.parametrize("words, sent", [("order four copies of the harbour boats photo", False),
+                                         ("put four copies of the harbour boats photo in my basket", True)])
+def test_a_press_on_more_sends_nothing(make, words, sent):
+    a = noting(make(shop(), put(1, "Harbour boats"), *[click(4)] * 3, *[OK] * 5), Photo="Harbour boats")
+    task, _ = asked(counting(a, 4), words)
+    assert (task.outcome == "done") == sent, (task.result, task.history)
+
+
+def test_the_number_is_set_before_the_code_sends_it(make):
+    """The model forgets the last button, so the user is asked about it."""
+    t = shop()
+    a = noting(make(t, click(4), put(1, "Harbour boats"), *[OK] * 6), Photo="Harbour boats")
+    task, _ = asked(counting(a, 4), "I'd like four copies of the harbour boats photo")
+    assert t.sent == [("Harbour boats", 4)], (t.did, task.result, task.history)
+
+
+def test_the_model_set_a_part_of_it(make):
+    t = shop()
+    a = noting(make(t, put(1, "Harbour boats"), click(4), click(5), *[OK] * 4), Photo="Harbour boats")
+    asked(counting(a, 4), "order four copies of the harbour boats photo")
+    assert t.sent == [("Harbour boats", 4)], t.did
+
+
+def test_what_the_model_set_shows_late(make):
+    t = shop()
+    real = t.press
+
+    def press(obs, e):
+        if e.label == "More copies":
+            threading.Timer(0.8, real, (None, e)).start()
+        else:
+            real(obs, e)
+    t.press = press
+    a = noting(make(t, put(1, "Harbour boats"), click(4), click(4), click(5), *[OK] * 4), Photo="Harbour boats")
+    asked(counting(a, 3), "order three copies of the harbour boats photo")
+    assert t.sent in ([("Harbour boats", 3)], []), t.did
+
+
+@pytest.mark.parametrize("start", [3, 1])
+def test_what_the_model_set_is_not_lowered(make, start):
+    t = shop(start)
+    a = noting(make(t, put(1, "Harbour boats"), click(4), click(4), click(5), *[OK] * 4), Photo="Harbour boats")
+    asked(counting(a, 2), "add two copies of the harbour boats photo")
+    assert t.sent == [("Harbour boats", start + 2)], t.did
+
+
+def test_the_model_has_to_agree(make):
+    t = shop()
+    a = noting(make(t, put(1, "Harbour boats"), click(5), *[OK] * 4), Photo="Harbour boats")
+    a.model.prefers = lambda *_, **__: 0.0
+    asked(a, "order four copies of the harbour boats photo")
+    assert t.sent == [("Harbour boats", 1)], t.did
+
+
+def test_boxes_of_six(make):
+    obs = page(*[(e.role, e.label, e.value, {"form": e.form, "at": 1 if e.frame[1] == 30 else 3})
+                 for e in prints().elements], ("text", "Box of 6"))
+    assert records.counts(obs) and not records.miscounted(obs, "order four copies", 1, [])
+
+
+def test_a_number_that_follows_a_moment_later(make):
+    """The page shows the new number only when it was looked at a few times."""
+    t, looks = shop(), []
+    real_press, real_look = t.press, t.observe
+
+    def press(obs, e):
+        if "copies" in e.label:
+            looks[:] = [e] * 4
+        else:
+            real_press(obs, e)
+
+    def look():
+        if looks:
+            e = looks.pop()
+            if not looks:
+                real_press(None, e)
+        return real_look()
+    t.press, t.observe = press, look
+    a = noting(make(t, put(1, "Harbour boats"), click(5), *[OK] * 4), Photo="Harbour boats")
+    asked(counting(a, 3), "order three copies of the harbour boats photo")
+    assert t.sent == [("Harbour boats", 3)], t.did
+
+
+@pytest.mark.parametrize("filled, want", [(True, "0.5"), (False, "30")])
+def test_only_hours_that_were_filled_in_now_are_corrected(make, filled, want):
+    t = desk([("textfield", "Job", ""), ("textfield", "Budgeted hours", "" if filled else "30"), ("button", "Save entry", "")],
+             lambda t, e: setattr(t, "sent", t.rows[1][2]))
+    steps = [put(1, "Roof"), *([put(2, "30")] if filled else []), click(3)]
+    asked(counting(noting(make(t, *steps, *[OK] * 3), Job="Roof"), 0.5), "log half an hour on the job Roof")
+    assert t.sent == want, t.did

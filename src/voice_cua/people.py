@@ -73,8 +73,9 @@ _JOINED = re.compile(r"\W*(?:and (?!(?:then |also |please )*(?:ask|add|request|s
                      r"with (?!(?:a|an|the|no|some|good|high|extra|outdoor|outside|window|sea)\b))", re.I)
 # "For eight on Friday with my wife": the eight is a time after all.
 _WHO_ELSE = re.compile(r"\b(with (?!(a|an|the|no|some|good|high|extra|outdoor|outside|"
-                       r"window|sea)\b)|just|only|our|my|we|"
-                       r"for (?!\d|(a|an|some|more)\b))", re.I)
+                       r"window|sea)\b)|just|only|our|my(?! (calendar|diary|name)\b)|we|"
+                       r"for (?!\d|(a|an|some|more)\b|"
+                       r"((the|our|my) )?(breakfast|brunch|lunch|dinner|supper|birthday|anniversary)\b))", re.I)
 _THINGS = re.compile(r"\b(with|and|ask|add|request|note|order)\b", re.I)  # "make it two" may be two of these
 _TIME = re.compile(r"\d:\d\d|\d ?[ap]\.?m\b|\b(evening|tonight|night|dinner|lunch|breakfast|brunch|"
                    r"morning|afternoon|noon|"

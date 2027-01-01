@@ -70,6 +70,7 @@ uv run voice-cua
 The parts: [agent.py](src/voice_cua/agent.py) the loop, [safety.py](src/voice_cua/safety.py) the rules,
 [claims.py](src/voice_cua/claims.py) whether a step really happened,
 [details.py](src/voice_cua/details.py) whether a form says what you asked for,
+[records.py](src/voice_cua/records.py) whether it is the right record, and numbers set with "+" and "−",
 [plans.py](src/voice_cua/plans.py) calendar entries,
 [whens.py](src/voice_cua/whens.py) days and times,
 [people.py](src/voice_cua/people.py) the number of people in a booking,
@@ -126,6 +127,37 @@ Use it where a mistake can be undone.
 Measured on an M5 with 32 GB, while other heavy jobs were running, so the times are likely on the slow side. Each task is
 a spoken or typed command on a small test page. It passes only if the page ends in the right state and the agent finishes
 properly. Scores move by one or two tasks between runs.
+
+### Wrong or missing details
+
+The agent could open the wrong record, leave a number at 1, or fill in a number that nobody said. What the code does about it now:
+
+- **Wrong record:** it gets a hint when you named another record of the same list, or when it starts a new entry for somebody who is listed already.
+  After one or two hints it may go ahead.
+- **Numbers between "+" and "−":** if one is still lower than what you plainly said, the code presses "+" until it is right. This only happens before
+  anything was sent, for a number that started at 0 or 1, and if the model clearly agrees that your number fits better. Otherwise it is left alone.
+- **Hours and minutes:** "half an hour" is no longer saved as 30 hours, if the model agrees.
+- **Made-up numbers:** a small number in an optional "number" field that you did not mention is cleared.
+
+The 22 known sets, typed, one run each. This shows whether something broke, not how it does on new pages:
+
+| 353 known tasks | `9755b74` | With this change |
+|---|---|---|
+| Whole task passed | 208 | 211 |
+| Said "done" when it was not | 30 | 26 |
+| Could not confirm a step | 24 | 24 |
+
+- Newly passing: a ride whose name was changed by mistake (`db_reservoir`), four photo prints that were ordered as two (`db_boats`), a course evening
+  that was left empty (`dd_amara`), and a table for six that was booked for three (`k_table`). No task got worse when both versions ran on the same
+  day.
+- The change was written with these sets in view. It has not been tested on new unseen pages.
+- Both versions ran on the same port of the local test server, because the port is part of the page address the model sees and changes some results.
+  Six sets ran again on both versions on January 1, because the model and the pages use today's date. On those six, both versions passed the same
+  number of tasks. The other 16 sets ran just before a last small change to one hint, which can only affect requests in the sets that ran again.
+- **The earlier drop from 37 to 21 false "done" reports is less certain than it looked.** That run used a random port. The same code gives 30 here.
+- **Still wrong:** somebody is marked as present when only their details were to change (`dd_gwen`, now at least without a second entry for them), a
+  tick that nobody asked for (`dd_signalbox`), a low-stock warning that is changed instead of the stock count (`dn_glaze`), and a count that saves at
+  once outside a form (`db_plates`).
 
 ### Forms that stopped part way
 
