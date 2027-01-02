@@ -140,8 +140,10 @@ The agent could open the wrong record, leave a number at 1, or fill in a number 
 - **Made-up numbers:** a small number in an optional "number" field that you did not mention is cleared.
 - **Buttons that belong to other records:** in a list where every row has its own on/off button, such as "Gwen Pryor is here", those buttons are no
   longer read as one question of the form. The code used to press one of them while it corrected somebody's details, which marked them as present.
+- **Ticks that nobody asked for:** "Somebody **has** given the club two signal **boxes**" no longer ticks "Has its original box". Words such as "has", and
+  the name of the thing itself, do not count as an answer. If a word may be either, as in "a fragile vase", the model is asked a second time.
 
-The 22 known sets before that last point was added, typed, one run each. This shows whether something broke, not how it does on new pages:
+The 22 known sets before the last two points were added, typed, one run each. This shows whether something broke, not how it does on new pages:
 
 | 353 known tasks | `9755b74` | With this change |
 |---|---|---|
@@ -160,8 +162,11 @@ The 22 known sets before that last point was added, typed, one run each. This sh
 - **The buttons of other records, added after that run:** the one set with such a page (`detail-dev`, 24 tasks) went from 18 to 19 passed tasks and
   from 2 to 1 false "done" reports, same port and same day. Only `dd_gwen` changed. The other 21 sets were not run again: of all 122 test pages, as
   they first open, only that page is read differently. This has not been tested on new unseen pages either.
-- **Still wrong:** a tick that nobody asked for (`dd_signalbox`), a low-stock warning that is changed instead of the stock count (`dn_glaze`), and a
-  count that saves at once outside a form (`db_plates`).
+- **Ticks that nobody asked for, added last:** `detail-dev` went from 19 to 20 of 24 passed tasks and from 1 to 0 false "done" reports, same port and
+  same afternoon. Only `dd_signalbox` changed. The new version also ran on the 231 other known tasks whose page has a checkbox or a yes-or-no question,
+  or that share a set with one. The old and the new check disagreed on one of them (`ed_inspect`), which passes on both. Not tested on new unseen pages.
+- **Still wrong:** "to be delivered on Friday" can tick "Delivered" (found in review), a low-stock warning is changed instead of the stock count
+  (`dn_glaze`), and a count that saves at once outside a form is left as it was (`db_plates`).
 
 ### Forms that stopped part way
 

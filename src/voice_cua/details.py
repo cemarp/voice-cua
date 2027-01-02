@@ -277,6 +277,49 @@ def _backed(option: str, others: list[str], request: str, label: str = "") -> bo
     return bool(mine & said) or bool(figures) and not mine
 
 
+_LIGHT = frozenset(map(_stem, "has have had having given gave get gets got add order include give make".split()))
+_CALLED = _re(r"\b(product|item|description|article|goods|plant|kit|name|title|model|stock|species|breed|book|dish|"
+              r"instrument|subject|course|activity|service|treatment|what|task|to-?do|object|asset)\b")
+_LEADS = _re(r"(\W*\b(\d[\d.,]*|an?|the|some|both|of|pair|couple|dozen|" + "|".join([*_UNITS, *_TENS]) + r")\b)+")
+_NAME_ENDS = _re(r"[,.;:(]|\b(in|on|at|for|from|with|without|that|which|who|has|needs|it|is|and|as)\b")
+
+
+def _names(r: Row, rows: list[Row], said: dict) -> list[list[str]]:
+    """What the other fields call the thing that the form is about, on screen and as the model noted it: "signal box"
+    for "two signal boxes in O gauge"."""
+    found = []
+    for i, o in enumerate(rows, 1):
+        if o is r or o.kind == "switch" or not (o.choices or _CALLED.search(o.label) or _NAME_LABEL.search(o.label)):
+            continue
+        for text in (o.value, str(said.get(str(i), UNSAID))):
+            name = _NAME_ENDS.split(_LEADS.sub("", text, 1) if _LEADS.match(text) else text, 1)[0]
+            if name.strip() and not text.lower().startswith(UNSAID):
+                found.append(whole := [_stem(w) for w in _WORD.findall(name)])
+                if not o.choices:  # "O gauge signal box" for "signal boxes in O gauge"
+                    found += [whole[-3:], whole[-2:]]
+    return sorted(found, key=len, reverse=True)
+
+
+def _answered(r: Row, rows: list[Row], said: dict, request: str) -> tuple[bool, bool]:
+    """Whether the request may say yes to a question, and whether it plainly does. "Somebody has given us two signal
+    boxes" says nothing about "Has its original box": "has" can be about anything, and the boxes are the thing itself.
+    What the thing is like may be an answer: "a fragile vase"."""
+    words, things = [_stem(w) for w in _WORD.findall(request)], set()
+    for name in _names(r, rows, said):
+        for at in range(len(words) - len(name), -1, -1):
+            if name and words[at:at + len(name)] == name:
+                things.add(name[-1])
+                words[at:at + len(name)] = [""]
+    about, everything = _stems(r.label), _stems(request)
+    asks = about - _LIGHT
+    told = asks & everything & set(words)
+    plain = bool(asks - things) and asks <= told and about <= everything
+    whole = bool(about) and about <= everything and not asks & things  # also if it is a part of the name
+    exact = bool(re.search(rf"(?<!\w){re.escape(r.label.strip())}(?!\w)", request, re.I))  # "a cake gluten free"
+    most = bool(r.choices) or len(told) * 2 >= len(asks)  # "Do you have any allergies that we should know about?"
+    return plain or whole or exact or most and bool(told - things), plain
+
+
 _NAME_LABEL = _re(r"\b(name|by|who|customer|contact|person|member|student|owner|resident|guest|teacher)\b")
 _PART_NAME = _re(r"\b(first|given|fore|christian|last|family|sur|nick|user|middle)[ -]?(name)?\b|initials")
 
@@ -463,10 +506,12 @@ def amiss(rows: list[Row], said: dict, request: str) -> list[tuple[Row, str]]:
             continue
         if r.kind == "switch":
             about = _stems(r.label)
-            if want == "yes" and not _OFF.search(request) and about and len(about & _stems(request)) * 2 >= len(about):
+            if want == "yes" and not _OFF.search(request) and about and len(about & _stems(request)) * 2 >= len(
+                    about) and _answered(r, rows, said, request)[0]:
                 found.append((r, want))
         elif r.choices:
-            if want in r.choices and _backed(want, [o for o in r.choices if o != want], request, r.label):
+            if want in r.choices and _backed(want, [o for o in r.choices if o != want], request, r.label) and (
+                    want.lower() != "yes" or _answered(r, rows, said, request)[0]):
                 found.append((r, want))
         elif (n := _number(want)) is not None and r.value:
             now = _number(r.value)
@@ -489,10 +534,13 @@ def _worked_out(label: str, request: str) -> set[float]:
     return times | {n + m for n in said for m in said if n != m} | {n + 1 for n in said}
 
 
-def in_doubt(r: Row, want: str, request: str, again: bool = False) -> bool:
+def in_doubt(r: Row, want: str, request: str, again: bool = False, rows: list[Row] = (), said: dict | None = None
+             ) -> bool:
     """Whether the request may have words for what the form says as well. `again` is for a second entry."""
     if r.kind == "switch":
-        return again or not _stems(r.label) <= _stems(request)
+        return again or not _answered(r, rows, said or {}, request)[1]
+    if r.choices and want.lower() == "yes" and not _answered(r, rows, said or {}, request)[1]:
+        return True
     if want.lower().startswith(r.value.lower() + " "):
         return True  # "Mia French" may be about lessons in French
     if r.choices:

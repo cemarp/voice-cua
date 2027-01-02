@@ -426,3 +426,74 @@ def test_opening_somebody_to_change_them_does_not_mark_them_as_here(make):
     a = noting(make(t, click(5), *[OK] * 4), Selected="Gwen Pryor is here")
     asked(a, "Gwen Pryor is moving from soprano to alto")
     assert t.opened == ["Edit Gwen Pryor"]
+
+
+BOXED = "Has its original box"
+GIVEN = "Somebody has given the club two signal boxes in O gauge. Can you add them to the inventory as buildings?"
+
+
+def verdict(label, thing, noted, words, kind="switch", name="Description"):
+    """What becomes of a question that the model answers with yes: "no", "ask" it a second time, or "yes"."""
+    row = details.Row(label, "no", kind="switch") if kind == "switch" else details.Row(label, "", ["Yes", "No"], kind=kind)
+    rows = [details.Row(name, thing), details.Row("Type", "Building", ["Building", "Wagon"], kind="list"), row]
+    yes = "yes" if kind == "switch" else "Yes"
+    said = {"1": noted, "2": "Building", "3": yes}
+    found = details.amiss(rows, said, words)
+    assert found in ([], [(row, yes)])
+    return "no" if not found else "ask" if details.in_doubt(row, yes, words, rows=rows, said=said) else "yes"
+
+
+@pytest.mark.parametrize("label, thing, noted, words, want", [
+    (BOXED, "Signal box", "two signal boxes in O gauge", GIVEN, "no"),
+    (BOXED, "Signal cabin", "two signal boxes in O gauge", GIVEN, "no"),
+    ("Boxed", "O gauge signal box", "two O gauge signal boxes", GIVEN, "no"),
+    (BOXED, "Signal box", "signal box", "we were given a signal box. Add the signal box to the inventory", "no"),
+    (BOXED, "Signal box", "signal boxes", "somebody has given us two signal boxes. Add both boxes", "no"),
+    ("Boxed", "Signal box", "signal boxes", "we have two signal boxes. Add both signal boxes", "no"),
+    ("Receipt given", "Signal box", "signal box", GIVEN, "no"),
+    ("Order a textbook", "Trumpet", "trumpet", "order trumpet lessons for Henrik", "no"),
+    ("Gift wrap", "Gift card", "gift card", "he has asked for a gift card", "no"),
+    # a part of the name may be the answer, and so may words that say little
+    ("Fragile", "Fragile vase", "fragile vase", "send a fragile vase to Ann", "ask"),
+    ("Valuable", "Watch", "valuable gold watch", "log a valuable gold watch", "ask"),
+    (BOXED, "Tank engine", "tank engine in its original box", "add a tank engine in its original box", "ask"),
+    ("Make to order", "Cake", "birthday cake", "two birthday cakes, make them to order", "ask"),
+    ("Give with food", "Fish oil", "fish oil", "fish oil once a day with food", "ask"),
+    ("Gluten free", "Cake", "cake gluten free", "order a cake gluten free for Ann", "ask"),
+    # said in so many words, also if the name was written down with it
+    (BOXED, "Signal box", "signal box", "add a signal box, it still has its original box", "yes"),
+    (BOXED, "Tank engine, with original box", "tank engine", "add a tank engine. It has its original box", "yes"),
+    ("Slice before packing", "Loaves", "loaves, sliced before packing", "six loaves, sliced before packing", "yes")])
+@pytest.mark.parametrize("kind", ["switch", "buttons", "list"])
+def test_what_answers_a_yes_or_no_question(label, thing, noted, words, want, kind):
+    assert verdict(label, thing, noted, words, kind) == want
+
+
+@pytest.mark.parametrize("name", ["Item", "Model", "Title", "Species", "Object"])
+def test_the_name_of_the_thing_has_many_labels(name):
+    assert verdict(BOXED, "Signal box", "signal box", GIVEN, name=name) == "no"
+
+
+def test_one_word_may_answer_a_long_question():
+    label = "Do you have any allergies we should know about?"
+    assert verdict(label, "Ann Reed", "Ann Reed", "book Ann Reed in, she has allergies", "buttons", "Name") == "ask"
+
+
+def test_a_choice_that_nobody_named_is_not_the_name_of_the_thing():
+    rows = [details.Row("Cover", "Basic insurance", ["Basic insurance", "Full insurance"], kind="list"),
+            details.Row("Add insurance", "no", kind="switch")]
+    assert details.amiss(rows, {"1": "not said", "2": "yes"}, "the long van, and add insurance") == [(rows[1], "yes")]
+
+
+def test_two_signal_boxes_are_added_without_ticking_the_box(make):
+    def pressed(t, e):
+        if e.label == "Add to inventory":
+            t.sent = t.rows[1][2]
+            t.rows = [["text", "Signal box added", "", {}]]
+        else:
+            t.rows[1][2] = "checked"
+    t = desk([("textfield", "Description", ""), ("checkbox", BOXED, "not checked"), ("button", "Add to inventory", "")], pressed)
+    a = noting(make(t, put(1, "Signal box"), click(3), *[OK] * 3), **{"Description": "signal box", BOXED: "yes"})
+    a.model.prefers = lambda system, user, *x, **k: 1.0 if "A: no" in user else -1.0  # the real one leans to yes
+    asked(a, GIVEN)
+    assert t.sent == "not checked", t.did

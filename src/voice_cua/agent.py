@@ -635,7 +635,7 @@ class Agent:
                 continue  # it was set on purpose
             if details.in_minutes(r, request) == want and r.label not in task.filled:
                 continue  # it was there before, and it is not what the user is talking about
-            if details.in_doubt(r, want, request, again=bool(task.kept)):
+            if details.in_doubt(r, want, request, bool(task.kept), rows, said):
                 if task.kept:
                     continue  # the request is about more than one, and this may be the other one
                 if (key := (r.label, r.value, want)) not in task.settled:
