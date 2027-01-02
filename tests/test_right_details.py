@@ -574,6 +574,222 @@ def test_a_limit_that_was_asked_for_is_changed(make):
         assert t.rows[0][2] == "7" and not t.opened, words
 
 
+THINGS = [("Dinner plates", "are"), ("Side plates", "are"), ("Tea urn", "is"), ("Cake tins", "are")]
+STATES = " (options: Good, Needs cleaning, Out of order)"
+BOTH = "We've only got nine dinner plates left, and the tea urn is out of order."
+
+
+def pantry(n=(12, 15, 1, 4), by=1, more=()):
+    """A list that is kept as it is changed, with two buttons for each number."""
+    def rows(at):
+        for i, ((name, _), k) in enumerate(zip(THINGS, n, strict=True)):
+            yield from (["text", name, "", at(i)], ["button", f"One fewer: {name}", "", at(i)], ["text", str(k), "", at(i)],
+                        ["button", f"One more: {name}", "", at(i)],
+                        ["dropdown", f"Condition of the {name.lower()}", "Good" + STATES, at(i)])
+
+    def press_(t, e):
+        t.pressed.append(e.label)
+        if (way := e.label.partition(": "))[0] in ("One fewer", "One more"):
+            row = next(r for i, r in enumerate(t.rows) if t.rows[i - 1][1] == f"One fewer: {way[2]}")
+            row[1] = str(int(row[1]) + (by if way[0] == "One more" else -by))
+    t = desk([*rows(lambda i: {}), *more], press_)
+    real = t.observe
+
+    def observe():
+        obs = real()
+        for i, e in enumerate(obs.elements[:20]):
+            e.frame = (i % 5 * 90, i // 5 * 30, 80, 20)
+        return obs
+    t.observe, t.pressed = observe, []
+    t.numbers = lambda: [int(t.rows[i * 5 + 2][1]) for i in range(4)]
+    t.states = lambda: [t.rows[i * 5 + 4][2].partition(" (")[0] for i in range(4)]
+    return t
+
+
+def agreeing(a, by=2.0):
+    a._leans = lambda r, want, request: by
+    return a
+
+
+def test_a_count_and_a_condition_for_two_things(make):
+    t = pantry()
+    task, questions = asked(agreeing(make(t, put(5, "Out of order"), put(5, "Out of order"), *[OK] * 4)), BOTH)
+    assert t.numbers() == [9, 15, 1, 4] and not questions, task.history
+    assert t.states() == ["Good", "Good", "Out of order", "Good"] and task.outcome == "done", task.result
+    assert "I changed the number of Dinner plates to 9" in task.result
+
+
+@pytest.mark.parametrize("words, want", [
+    ("there are six cake tins now", 6), ("we have just two cake tins", 2), ("only two cake tins left", 2),
+    ("I counted six cake tins", 6), ("we only have two cake tins left", 2), ("we're down to two cake tins", 2),
+    ("there are only two cake tins in the pantry", 4),  # there may be more elsewhere
+    ("There are only two cake tins in the cupboard, the rest are in the dishwasher", 4),
+    ("There are only two cake tins left, the rest are on loan", 4),
+    ("Can you check that we've only got two cake tins left?", 4),
+    ("Check the list says there are only two cake tins left", 4), ("there are no more than two cake tins left", 4),
+    ("we need six cake tins", 4), ("we've got two more cake tins now", 4), ("two of the cake tins are left", 4),
+    ("we had two cake tins left", 4), ("I only want two cake tins", 4), ("two cake tins left over from the party", 4),
+    ("if there are only two cake tins left, tell Ann", 4), ("are there only two cake tins left?", 4),
+    ("There are only two cake tins left, so add one to the shopping list", 4),
+    ("We've only got two cake tins left, add three", 4), ("We've only got two cake tins left, so get six", 4),
+    ("We've now got two cake tins in the kitchen and four in the shed", 4),
+    ("Leave Ann a note that we've only got two cake tins left", 4),
+    ("There are only two cake tins left. Can you put that right on the list?", 2),
+    ("there are about six cake tins left", 4), ("only two cake tins left to wash", 4)])
+def test_how_many_there_are_now(make, words, want):
+    t = pantry()
+    asked(agreeing(make(t, *[OK] * 6)), words)
+    assert t.numbers() == [12, 15, 1, want]
+
+
+def test_a_count_is_left_alone_if_the_model_does_not_agree(make):
+    t = pantry()
+    asked(agreeing(make(t, *[OK] * 6), 0.5), "only two cake tins left")
+    assert not t.pressed
+
+
+@pytest.mark.parametrize("more", [[("button", "Save", "")], [("text", "Your basket", "")], [("text", "Total £12", "")],
+                                  [("text", "To order from the supplier", "")]])
+def test_a_number_that_something_else_takes_is_left_alone(make, more):
+    t = pantry(more=more)
+    asked(agreeing(make(t, *[OK] * 6)), "only two cake tins left")
+    assert t.numbers() == [12, 15, 1, 4]
+
+
+def test_a_number_that_steps_past_it_is_put_back(make):
+    t = pantry(by=3)
+    task, _ = asked(agreeing(make(t, *[OK] * 6)), "only two cake tins left")
+    assert t.numbers() == [12, 15, 1, 4]
+    assert task.outcome == "failed" and "from 4 to 2" in task.result and "It said 4 when" in task.result
+
+
+ROTA = " (options: Anna, Ben, Carol)"
+
+
+@pytest.mark.parametrize("words, held", [
+    ("Give Tuesday to Anna, and move Wednesday from Ben to her", False),
+    ("Anna is doing Tuesday, and she'll take Wednesday from Ben", False),
+    ("Put Anna on Tuesday. Ben is ill on Wednesday, so she'll do it", False),
+    ("Set Tuesday to Anna and Wednesday to Carol", True)])
+def test_another_thing_with_a_person_in_each_row(words, held):
+    t = desk([("dropdown", "Who does Tuesday", "Carol" + ROTA, {}), ("dropdown", "Who does Wednesday", "Ben" + ROTA, {})])
+    obs = t.observe()
+    assert bool(records.other_row({"do": "fill", "text": "Anna"}, obs.elements[1], obs, words)) == held
+
+
+def test_another_thing_with_a_length_in_each_row():
+    mins = " (options: 30 minutes, 45 minutes, 60 minutes, 2 hours)"
+    t = desk([("dropdown", f"Length of {n}", "30 minutes" + mins, {}) for n in ("Yoga", "Pilates")])
+    obs = t.observe()
+    assert not records.other_row({"do": "fill", "text": "60 minutes"}, obs.elements[1], obs,
+                                 "Make yoga forty-five minutes and pilates an hour")
+
+
+def test_a_number_that_the_model_changes_afterwards_is_put_back_once(make):
+    t = pantry()
+    task, _ = asked(agreeing(make(t, put(20, "Needs cleaning"), OK, click(17), *[OK] * 5)), "only two cake tins left")
+    assert t.numbers() == [12, 15, 1, 2] and "Cake tins to 2.)" in task.result
+    t = pantry()
+    task, _ = asked(agreeing(make(t, put(20, "Needs cleaning"), OK, click(17), OK, click(17), *[OK] * 5)), "only two cake tins left")
+    assert t.numbers() == [12, 15, 1, 1] and "to 2, but it says 1 now" in task.result
+
+
+def slow(t, after):
+    """A page that shows a new number only after a while."""
+    real, due = t.press, []
+
+    def press_(obs, e):
+        if not e.label.startswith("One "):
+            return real(obs, e)
+        timer = threading.Timer(after, lambda: real(obs, e))
+        due.append(timer)
+        timer.start()
+    t.press = press_
+    return t
+
+
+@pytest.mark.parametrize("after", [0.3, 0.9])
+def test_a_page_that_shows_the_number_late(make, after):
+    t = slow(pantry(), after)
+    task, _ = asked(agreeing(make(t, *[OK] * 6)), "only two cake tins left")
+    assert t.numbers() == [12, 15, 1, 2] and task.outcome == "done", task.result
+    assert not any("nothing visible changed" in h for h in task.history)
+
+
+def test_the_same_thing_in_another_list_is_left_alone(make):
+    t = pantry(more=[("button", "Show hall", "")])
+    real = t.press
+
+    def press_(obs, e):
+        real(obs, e)
+        if e.label == "Show hall":
+            t.rows[2][1] = "30"
+    t.press = press_
+    task, _ = asked(agreeing(make(t, click(2), click(2), click(2), click(21), put(15, "Out of order"), *[OK] * 5)), BOTH)
+    assert t.numbers() == [30, 15, 1, 4] and t.states()[2] == "Out of order", task.history
+
+
+def test_the_other_choice_for_this_thing_is_still_offered(make):
+    t = pantry()
+    wrong, right = put(5, "Out of order"), put(5, "Needs cleaning")
+    task, _ = asked(agreeing(make(t, put(15, "Out of order"), wrong, right, *[OK] * 5)),
+                    "The tea urn is out of order and the dinner plates need cleaning")
+    assert t.states() == ["Needs cleaning", "Good", "Out of order", "Good"] and not task.left_out
+
+
+def test_a_number_that_was_set_is_named_if_the_next_one_fails(make):
+    t = pantry()
+    real = t.press
+    t.press = lambda obs, e: None if "Cake tins" in e.label else real(obs, e)
+    task, _ = asked(agreeing(make(t, *[OK] * 6)), "We've only got nine dinner plates left and there are only two cake tins left")
+    assert task.outcome == "failed" and t.numbers() == [9, 15, 1, 4]
+    assert "I did change the number of Dinner plates to 9" in task.result
+
+
+def test_a_number_that_cannot_be_read_halfway_is_reported(make):
+    t = pantry()
+    real = t.press
+
+    def press_(obs, e):
+        real(obs, e)
+        if t.rows[2][1] == "10":
+            t.rows[2][1] = "10 (low)"
+    t.press = press_
+    task, _ = asked(agreeing(make(t, *[OK] * 6)), "only nine dinner plates left")
+    assert task.outcome == "failed" and "from 12 to 9" in task.result and "may have changed" in task.result
+
+
+def test_a_number_that_the_model_set_wrong_is_put_right(make):
+    t = pantry()
+    asked(agreeing(make(t, click(19), *[OK] * 6)), "only two cake tins left")
+    assert t.numbers() == [12, 15, 1, 2]
+
+
+@pytest.mark.parametrize("words, n, value, held", [
+    ("The tea urn and the dinner plates are out of order", 15, "Out of order", False),
+    ("The dinner plates, side plates and cake tins need cleaning", 5, "Needs cleaning", False),
+    ("The tea urn is out of order. Sorry, I meant the dinner plates", 5, "Out of order", False),
+    ("The tea urn is out of order, and the dinner plates are broken", 5, "Out of order", False),
+    ("The tea urn is out of order and the dinner plates need cleaning", 5, "Out of order", True),
+    ("The tea urn was out of order, we have only nine dinner plates left", 5, "Out of order", False),
+    ("Just nine dinner plates and the tea urn need cleaning", 5, "Needs cleaning", False),
+    ("We've only got nine dinner plates, and twelve side plates that need cleaning", 5, "Needs cleaning", False),
+    ("We've only got nine dinner plates left and the tea urn is out of order", 5, "Out of order", True),
+    ("There are only nine dinner plates left, still dirty, and the tea urn needs cleaning", 5, "Needs cleaning", False),
+    ("There are only nine dirty dinner plates left, and the tea urn needs cleaning", 5, "Needs cleaning", False),
+    ("The tea urn needs cleaning, and the good dinner plates have got dirty", 5, "Needs cleaning", False),
+    (BOTH, 5, "Out of order", True), (BOTH, 15, "Out of order", False),
+    ("The tea urn and the dinner plates need cleaning", 5, "Needs cleaning", False),
+    ("The tea urn needs cleaning, and the dinner plates do too", 5, "Needs cleaning", False),
+    ("The tea urn needs cleaning. Put the dinner plates away", 5, "Needs cleaning", False),
+    ("The tea urn needs cleaning", 5, "Needs cleaning", False),  # the plates were not mentioned, so that is for the model
+    ("The dinner plates need cleaning, the tea urn is out of order", 15, "Needs cleaning", True),
+    ("They all need cleaning, the dinner plates and the tea urn", 5, "Needs cleaning", False)])
+def test_what_was_said_about_another_thing(words, n, value, held):
+    obs = pantry().observe()
+    assert bool(records.other_row({"do": "fill", "text": value}, obs.elements[n - 1], obs, words)) == held
+
+
 BOXED = "Has its original box"
 GIVEN = "Somebody has given the club two signal boxes in O gauge. Can you add them to the inventory as buildings?"
 

@@ -82,6 +82,8 @@ class Task:
     pairs: set[tuple[str, str]] = field(default_factory=set)  # the same, of all entries that were sent
     sent_as: set[frozenset] = field(default_factory=set)  # and the pages of those
     sent_by: list[str] = field(default_factory=list)  # and the buttons that sent them
+    numbers: dict[str, str] = field(default_factory=dict)  # what the code set to the number that the user said
+    reached: set[tuple[str, int]] = field(default_factory=set)  # the numbers that were seen after a + or - of a list
     was: dict[str, str] = field(default_factory=dict)  # what the fields said before they were filled in
     put_in: tuple = ()  # a button that changed a value on the page to the one entered, and the page after that
     closed: dict[str, str] = field(default_factory=dict)  # the entry that was sent, if the page shows that it took it
@@ -429,6 +431,8 @@ class Agent:
         obs = self._settle()
         self._check()
         task.seen |= {e.label[:200] for e in obs.elements if not e.interactive and re.search(r"\d", e.label)}
+        if task.starts:
+            task.reached |= {(c.name, c.now) for c in records.counts(obs) if c.name in task.starts}
         shown = pick_elements(obs)
         now = obs.signature()
         ids = [i for i, e in enumerate(shown, 1) if e.interactive and e.enabled and not e.secure
@@ -510,6 +514,8 @@ class Agent:
                 task.again += task.left_out  # what was left out twice is not offered a third time
                 task.left_out.clear()  # it may take another step after all
                 task.drops = 0
+                return
+            if self._restocked(task, obs):
                 return
             if (task.filled or task.unsaved) and not self._sent_before(task) and self._wrong_in_form(task, obs):
                 return
@@ -743,27 +749,76 @@ class Agent:
                 if c.now >= want:
                     continue
             self.log(f"  put right: {c.name or 'the number'} was {c.now}, and {want} was said")
-            while c.now < want:
-                was = c.now
-                if (obs := self._press_once(task, obs, c.up)) is None:
-                    return None
-                now = records.same_count(obs, c)
-                until = time.monotonic() + 2
-                while now is not None and now.now == was and time.monotonic() < until:  # some pages ask a server
-                    self._cancel.wait(0.2)
-                    self._check()
-                    obs = self._settle()
-                    now = records.same_count(obs, c)
-                if now is None:
-                    return None
-                if now.now <= was or (want - was) % (now.now - was):
-                    if now.now > was:  # it goes up in steps, so leave it as it was
-                        self._press_once(task, obs, now.down)
-                    said = f'{c.name or "the number"} should be {want}, as the user asked. Check it first'
-                    task.history.append(said)
-                    return None
-                c = now
+            if (obs := self._step_to(task, obs, c, want)) is None:
+                return None
         return obs
+
+    def _step_to(self, task: Task, obs: Observation, c: records.Count, want: int) -> Observation | None:
+        """Press + or - until a number is right. None if that did not work."""
+        up = c.now < want
+        while c.now != want:
+            was = c.now
+            if (obs := self._press_once(task, obs, c.up if up else c.down)) is None:
+                return None
+            now = records.same_count(obs, c)
+            until = time.monotonic() + 2
+            while now is not None and now.now == was and time.monotonic() < until:  # some pages ask a server
+                self._cancel.wait(0.2)
+                self._check()
+                obs = self._settle()
+                now = records.same_count(obs, c)
+                if now is not None and now.now != was and task.last_useless:  # it only came late
+                    task.last_useless, task.effects, task.since = False, task.effects + 1, task.since + 1
+                    task.history[-1] = task.history[-1].replace("nothing visible changed", f"ok, it says {now.now} now")
+            if now is None:
+                return None
+            by = now.now - was
+            if by == 0 or (by > 0) != up or (want - was) % by or abs(by) > abs(want - was):
+                if by:  # it goes in steps, so leave it as it was
+                    self._press_once(task, obs, now.down if by > 0 else now.up)
+                task.history.append(f'{c.name or "the number"} should be {want}, as the user asked. Check it first')
+                return None
+            c = now
+        return obs
+
+    def _restocked(self, task: Task, obs: Observation) -> bool:
+        """Set the numbers of a list to how many there are now, as the user said, before the task is reported as
+        finished."""
+        if task.took_over or task.added or safety.only_asks(task.words):
+            return False
+        done = False
+        again = [(c, int(task.numbers[c.name])) for c in records.counts(obs)  # the model changed it once more
+                 if abs(int(task.numbers.get(c.name, c.now)) - c.now) == 1]
+        for c, want in again or records.stated(obs, task.request):
+            if not again and (c.name, want) in task.reached:  # this is the same thing in another list
+                continue
+            if (key := c.name + " again" * bool(again)) in task.recounted:
+                continue
+            task.recounted.add(key)
+            row = details.Row(f"How many {c.name} there are", str(c.now))
+            if not again and self._leans(row, str(want), task.request) < _AGREED:
+                continue
+            if c.name in task.starts:  # the model pressed as well, and some pages show that late
+                self._cancel.wait(2)
+            self._check()
+            obs = self._settle()
+            if (c := records.same_count(obs, c)) is None or c.now == want:
+                continue
+            self.log(f"  put right: {c.name} was {c.now}, and {want} was said")
+            done = True
+            if (after := self._step_to(task, obs, c, want)) is None:
+                now = records.same_count(obs := self._settle(), c)
+                says = f"It said {now.now} when I last looked" if now else "It may have changed"
+                with self._cv:
+                    self._check()
+                    self._finish_locked("failed", f"I tried to change the number of {c.name} from {c.now} to {want}, "
+                                                  f"but that did not work. {says}. Please check it." + "".join(
+                        f" I did change the number of {k} to {n}." for k, n in task.numbers.items()))
+                return True
+            obs = after
+            task.history.append(f"{c.name}: changed to {want}, as the user said")
+            task.numbers[c.name] = str(want)
+        return done
 
     def _press_once(self, task: Task, obs: Observation, at: Element) -> Observation | None:
         """Press a button of a number that the user said. There is nothing to ask, and it is no going in circles."""
@@ -787,12 +842,33 @@ class Agent:
         if not problem and (right := records.instead_of_limit(step, e, obs, said)):
             self._not_the_limit(task, obs, e, right[0], what, records.only_a_limit(step, e, obs, said))
             return True
+        if not problem and (other := records.other_row(step, e, obs, said)):
+            self._other_row(task, obs, step, e, *other, what)
+            return True
         if not problem or task.misdirected.get(key := _key(e), 0) >= often:
             return False
         task.misdirected[key] = task.misdirected.get(key, 0) + 1
         task.history.append(what + _HELD + problem)
         self.log(f"  held back: {what}, {problem}")
         return True
+
+    def _other_row(self, task: Task, obs: Observation, step: dict, e: Element, right: Element, name: str, other: str,
+                   done: bool, what: str) -> None:
+        """Make a choice for the thing that the user said it about."""
+        key = "row", right.label
+        task.misdirected[key] = task.misdirected.get(key, 0) + 1
+        if task.misdirected[key] > 4:
+            return self._ask(task, f'I keep trying to set "{step["text"][:40]}" for the {name[:40]} as well. '
+                                   "What should I do?")
+        problem = f'the user said "{step["text"][:40]}" about the {other[:40]}, and not about the {name[:40]}'
+        is_so = right.value.partition(" (options: ")[0].strip().lower() == step["text"].strip().lower()
+        task.history.append(what + _HELD + problem + (". It is set there. Go on with what is left" if is_so else ""))
+        self.log(f"  held back: {what}, {problem}")
+        if not is_so:
+            self._steps(task, obs, [right], [{"do": "fill", "text": step["text"], "id": 1}])
+        if done:  # nothing else was said about it, so it is not offered again until something else was done
+            task.left_out.append(("fill", _key(e)))
+            task.drops += 1
 
     def _not_the_limit(self, task: Task, obs: Observation, e: Element, right: Element, what: str, problem: str
                        ) -> None:
@@ -1148,6 +1224,10 @@ class Agent:
 
     def _footnote(self, task: Task, obs: Observation, closing: bool) -> str:
         notes = [f"I left out: {task.skipped}"] if closing and task.skipped else []
+        shown = {c.name: str(c.now) for c in records.counts(obs)}
+        for k, n in task.numbers.items():
+            but = f", but it says {shown[k]} now" if shown.get(k, n) != n else ""
+            notes.append(f"I changed the number of {k} to {n}{but}")
         if keep := self._unkept(task, obs):
             notes.append(f'I did not press "{keep}", so the change may not be saved')
         for k, (n, m) in task.record.short(task.owed).items():

@@ -227,6 +227,142 @@ def miscounted(obs: Observation, request: str, form: int, things: list[str],
     return found
 
 
+# "We've only got 9 dinner plates left": how many there are now, and not how many are wanted.
+_THERE_ARE = _re(r"( (oh|ok|okay|well|hi|hey|please|now))*( (there (are|is)|there['’]s|"
+                 r"(we|i)( have|['’]ve)( now| only| just)*( got)?|(we|i) only have|(i|we)( have|['’]ve)? counted|"
+                 r"(we|i)( are|['’]re|['’]m)( now)? down to))?"
+                 r"( now| only| just)*")
+_NOW = _re(r"\b(only|just|now|left|remaining|counted|down to)\b")
+_CLAUSE = _re(r"[.,;:!?]+(?:\s|$)|\b(?:and|but|so)\b")
+# Words that ask for what was said to be written down, and add nothing to it.
+_NOTHING_MORE = frozenset("please thanks thank you can could will update correct fix change that it this the "
+                          "list stock inventory number numbers count hi hey ok okay oh well now".split())
+# Something is wanted, was so before, is not certain, is taken back, or is to be written down.
+_WISHES = _re(r"\b(want|need|order|buy|book|reserve|get (me|us)|so get|like|could (i|we)|may|might|should|if|when|"
+              r"unless|until|was|were|had|used to|yesterday|ago|more|fewer|less|"
+              r"another|extra|each|per|every|half|dozen|about|"
+              r"around|roughly|almost|nearly|at (least|most)|or|not|no|never|actually|rather|sorry|wait|mean|meant|"
+              r"of (the|them|those|these|our)|add|put|set aside|pack|take|bring|lend|borrow\w*|shopping|list|notes?|"
+              r"write|message|text|tell|say|remind\w*|send|e-?mail|ask|let \w+ know|leave)\b|n['’]t\b")
+_NO_WISH = _re(r"\bout of order\b|\b(put|set) (that|it|this) (right|straight)\b|\b(on|in) the (\w+ )?list\b|"
+               r"\bthe list\b")
+_SHOPS = _re(r"\b(basket|cart|check ?out|price|total|your order|tickets?|guests?|nights?|shopping|borrow\w*|packing|"
+             r"to (order|buy)|needed|required|re-?order\w*|minimum|on order|order (list|form|quantity))\b|[$£€]")
+
+
+def _count_of(name: str, text: str) -> int | None:
+    """How many of a thing there are now, if a part of the request says that and nothing else. With the number in
+    digits."""
+    if not (words := _WORDS.findall(name)):
+        return None
+    thing = r"\s+".join(re.escape(w) for w in words)
+    parts = [p.strip() for p in _CLAUSE.split(text) if re.search(rf"\b{thing}\b", p, re.I)]
+    if len(parts) != 1 or not _NOW.search(parts[0]):
+        return None
+    m = re.fullmatch(rf"(.*?)\s*\b(\d{{1,3}})\s+{thing}(\s+(left|remaining|now))*", parts[0], re.I)
+    return int(m[2]) if m and _THERE_ARE.fullmatch(" " + m[1] if m[1] else "") else None
+
+
+def stated(obs: Observation, request: str) -> list[tuple[Count, int]]:
+    """The numbers of a list that are kept as they are set, with how many the user said there are now, if that differs.
+    Only if each part of the request is about a thing of the list, so that "the rest are in the shed" is not missed.
+    A basket says how many are wanted, so a page that sells something is left alone."""
+    every, found, told = counts(obs), [], 0
+    steps = {o.el for c in every for o in (c.up, c.down)}
+    ends = {o.form for o in obs.elements if o.el not in steps and details.is_final(o)}
+    mine = [c for c in every if c.up.form not in ends]  # with no button that would save them, they are kept at once
+    if (not mine or len(request) > 600 or _ASKS.search(request) or _WISHES.search(_NO_WISH.sub(" ", request))
+            or any(_SHOPS.search(o.label) for o in obs.elements)):
+        return []
+    text = people._digits(request)
+    for part in _CLAUSE.split(_NO_WISH.sub(" ", text)):
+        words = _WORDS.findall(part.lower())
+        if not _NOTHING_MORE.issuperset(words) and not any(
+                c.name and re.search(rf"\b{re.escape(c.name)}\b", part, re.I) for c in every):
+            return []
+    for c in mine:
+        want = _count_of(c.name, text)
+        if want is None or people._of_people(c.name) or [o.name.lower() for o in mine].count(c.name.lower()) > 1:
+            continue
+        told += 1
+        if want != c.now and abs(want - c.now) <= 30:
+            found.append((c, want))
+    return found if len(re.findall(r"\d+", text)) == told else []  # "and four in the shed"
+
+
+_SHARED = _re(r"\b(that|which|too|also|both|same|all|every\w*|like|neither|nor|as well|either|"
+              r"so (is|are|do|does|was|were|did)|they|them|these|those|not|no|never|instead|rather|swap\w*|except|but|"
+              r"sorry|mean|meant|wait|actually|was|were|been|being|back|again|from|after|switch\w*|change\w*|trade|move)\b|n['’]t\b")
+
+
+def _options(e: Element) -> str:
+    return e.value.partition(" (options: ")[2]
+
+
+_FILLER = frozenset("the a an of our my we i you there are is be have got has only just now left remaining counted "
+                    "down to please can could will mark set put make as s ve re m ll thanks thank".split())
+
+
+def other_row(step: dict, e: Element | None, obs: Observation, request: str
+              ) -> tuple[Element, str, str, bool] | None:
+    """The same list of choices in the row of another thing, with the names of both, and whether nothing is left to
+    choose for this one, if the request says this choice about that one, and only something else about this one: how
+    many there are, or a new choice of the list. "The tea urn is out of order, and there are only nine dinner plates"
+    is nothing about the condition of the plates. If a word about this one is left over ("still dirty", "she'll do
+    it"), it may mean this choice, so the model decides."""
+    if step["do"] != "fill" or e is None or not _options(e) or _SHARED.search(request):
+        return None
+    if re.search(r"\d", _options(e)):  # "an hour" may be 60 minutes
+        return None
+    rows = [o for o in obs.elements if o.enabled and o.role == e.role and _options(o) == _options(e)]
+    want = _in_order(step.get("text", ""))
+    if len(rows) < 2 or not want or e not in rows:
+        return None
+    common = set.intersection(*({w.lower() for w in _WORDS.findall(o.label)} for o in rows))
+    names = [[w for w in _WORDS.findall(o.label) if w.lower() not in common | details._EMPTY] for o in rows]
+    stems = [[details._stem(w) for w in n] for n in names]
+    me, number = rows.index(e), _count_of(" ".join(names[rows.index(e)]), people._digits(request))
+    parts = [p for p in _CLAUSE.split(request) if p.strip()]
+    about = {i for i, n in enumerate(stems) for p in parts if _has(_in_order(p), want) and _has(_in_order(p), n)}
+    if number is not None and re.search(rf"\b{re.escape(' '.join(names[me]))}\s+and\b", request, re.I):
+        return None  # "only nine dinner plates and the tea urn need cleaning" may be about both
+    if len(about) != 1 or me in about or sum(_has(_in_order(p), want) for p in parts) != 1:
+        return None
+    now = _in_order(e.value.partition(" (options: ")[0])
+    others = [o for t in _options(e).rstrip(")").split(", ") if (o := _in_order(t)) and o not in (want, now)]
+    mine = 0
+    for p in parts:
+        words = _in_order(p)
+        if _has(words, stems[me]):
+            mine += 1
+            words = _without(words, stems[me])
+            if number is None:
+                if (other := next((o for o in others if _has(words, o)), None)) is None:
+                    return None
+                words = _without(words, other)
+            else:
+                words = _in_order(" ".join(w for w in _WORDS.findall(people._digits(p)) if details._stem(w) in words))
+        elif any(_has(words, n) for n in stems):
+            continue
+        if not {details._stem(w) for w in _FILLER}.issuperset(words):
+            return None
+    right = rows[i := about.pop()]
+    return (right, " ".join(names[me]), " ".join(names[i]), number is not None) if mine == 1 else None
+
+
+def _in_order(text: str) -> list[str]:
+    return [details._stem(w) for w in _WORDS.findall(text)]
+
+
+def _has(part: list[str], words: list[str]) -> bool:
+    return bool(words) and any(part[i:i + len(words)] == words for i in range(len(part)))
+
+
+def _without(part: list[str], words: list[str]) -> list[str]:
+    i = next(i for i in range(len(part)) if part[i:i + len(words)] == words)
+    return part[:i] + part[i + len(words):]
+
+
 def counted(request: str, things: list[str]) -> list[str]:
     """The things that the user gave a number for."""
     return [t for t in things if _how_many(t, request) is not None]

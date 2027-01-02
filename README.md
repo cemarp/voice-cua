@@ -146,8 +146,11 @@ The agent could open the wrong record, leave a number at 1, or fill in a number 
 - **A stock limit changed in place of the count:** after "there are only seven tubs of blue glaze left", the low-stock limit is never changed. The code
   opens "Adjust Blue glaze, tub" itself. It does not ask first if the thing was named, nothing was changed or left unsaved beside it, and the label has
   no risky word. When an entry was opened to change it and the page shows the new value in place of the old one, a repeat press is refused.
+- **How many there are now, and two things in one request:** after "we've only got nine dinner plates left, and the tea urn is out of order", the code
+  presses - or + in a list that saves at once until it says nine, without asking, and says so in the report. A choice that was said about one thing is
+  not also made for another. Both apply only if every word about the thing is accounted for. In other cases the model decides, as before.
 
-The 22 known sets before the last three points were added, typed, one run each. This shows whether something broke, not how it does on new pages:
+The 22 known sets before the last four points were added, typed, one run each. This shows whether something broke, not how it does on new pages:
 
 | 353 known tasks | `9755b74` | With this change |
 |---|---|---|
@@ -169,13 +172,18 @@ The 22 known sets before the last three points were added, typed, one run each. 
 - **Ticks that nobody asked for, added after that:** `detail-dev` went from 19 to 20 of 24 passed tasks and from 1 to 0 false "done" reports, same port and
   same afternoon. Only `dd_signalbox` changed. The new version also ran on the 231 other known tasks whose page has a checkbox or a yes-or-no question,
   or that share a set with one. The old and the new check disagreed on one of them (`ed_inspect`), which passes on both. Not tested on new unseen pages.
-- **A stock limit, added last:** `done-blind`, which has been seen before, went from 5 to 6 of 16 passed tasks. Only `dn_glaze` changed. `detail-dev`
+- **A stock limit, added after that:** `done-blind`, which has been seen before, went from 5 to 6 of 16 passed tasks. Only `dn_glaze` changed. `detail-dev`
   (20 of 24), `edit-blind` (11 of 20) and `detail-blind` (15 of 24) gave the same results on both versions, same port and same day, and false "done"
   reports stayed at 4 over these four sets. Six single tasks with repeated presses ended the same too. The other 18 sets were not run again in full,
   and it was not tested on new unseen pages. Two rare gaps are known, and both can end in a false "done": an unusual way to ask for a limit ("I want a
   message at seven tubs left") is taken as a count, and a form that only previews the value on the first press has its second press refused.
-- **Still wrong:** "to be delivered on Friday" can tick "Delivered" (found in review), and a count that saves at once outside a form is left as it was
-  (`db_plates`).
+- **How many there are now, added last:** `detail-blind`, which has been seen before, went from 15 to 16 of 24 passed tasks and from 2 to 1 false "done"
+  reports. Only `db_plates` changed. `detail-dev` (20 of 24), `edit-blind` (11 of 20) and `done-blind` (6 of 16) gave the same results on both versions,
+  same port and same day. So did nine single tasks that set numbers. The other 18 sets were not run again in full, and it was not tested on new unseen
+  pages. Known gaps: "nine dinner plates in the cupboard" is not taken as the whole count, and if a page takes more than two seconds to show a press,
+  a wrong count can be saved. If the code made the presses, it says that it did not work and asks you to check. The report can also hold a needless
+  "I left out" note.
+- **Still wrong:** "to be delivered on Friday" can tick "Delivered" (found in review).
 
 ### Forms that stopped part way
 
