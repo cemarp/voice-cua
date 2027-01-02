@@ -84,6 +84,7 @@ Fixed rules in code, not the model, decide these:
 - Sending, buying, deleting, installing, signing out and similar steps wait for a clear yes. Silence is a no.
 - A yes counts only for the exact button, app and window that was asked about, and only if said after the question.
 - So does any button whose words are not known to be harmless, such as "Reserve 5:20" or "Forget device".
+  The one exception is opening "Adjust ..." for a stock count, described under the stock limit below.
 - A booking does not go ahead while the page shows a different number of people than you clearly asked for.
 - A date or time that differs from what you clearly asked for is corrected or held back before saving.
 - Before a form is sent, its choices, names and numbers are compared with your request, and clear mistakes are corrected. It does not notice
@@ -142,8 +143,11 @@ The agent could open the wrong record, leave a number at 1, or fill in a number 
   longer read as one question of the form. The code used to press one of them while it corrected somebody's details, which marked them as present.
 - **Ticks that nobody asked for:** "Somebody **has** given the club two signal **boxes**" no longer ticks "Has its original box". Words such as "has", and
   the name of the thing itself, do not count as an answer. If a word may be either, as in "a fragile vase", the model is asked a second time.
+- **A stock limit changed in place of the count:** after "there are only seven tubs of blue glaze left", the low-stock limit is never changed. The code
+  opens "Adjust Blue glaze, tub" itself. It does not ask first if the thing was named, nothing was changed or left unsaved beside it, and the label has
+  no risky word. When an entry was opened to change it and the page shows the new value in place of the old one, a repeat press is refused.
 
-The 22 known sets before the last two points were added, typed, one run each. This shows whether something broke, not how it does on new pages:
+The 22 known sets before the last three points were added, typed, one run each. This shows whether something broke, not how it does on new pages:
 
 | 353 known tasks | `9755b74` | With this change |
 |---|---|---|
@@ -162,11 +166,16 @@ The 22 known sets before the last two points were added, typed, one run each. Th
 - **The buttons of other records, added after that run:** the one set with such a page (`detail-dev`, 24 tasks) went from 18 to 19 passed tasks and
   from 2 to 1 false "done" reports, same port and same day. Only `dd_gwen` changed. The other 21 sets were not run again: of all 122 test pages, as
   they first open, only that page is read differently. This has not been tested on new unseen pages either.
-- **Ticks that nobody asked for, added last:** `detail-dev` went from 19 to 20 of 24 passed tasks and from 1 to 0 false "done" reports, same port and
+- **Ticks that nobody asked for, added after that:** `detail-dev` went from 19 to 20 of 24 passed tasks and from 1 to 0 false "done" reports, same port and
   same afternoon. Only `dd_signalbox` changed. The new version also ran on the 231 other known tasks whose page has a checkbox or a yes-or-no question,
   or that share a set with one. The old and the new check disagreed on one of them (`ed_inspect`), which passes on both. Not tested on new unseen pages.
-- **Still wrong:** "to be delivered on Friday" can tick "Delivered" (found in review), a low-stock warning is changed instead of the stock count
-  (`dn_glaze`), and a count that saves at once outside a form is left as it was (`db_plates`).
+- **A stock limit, added last:** `done-blind`, which has been seen before, went from 5 to 6 of 16 passed tasks. Only `dn_glaze` changed. `detail-dev`
+  (20 of 24), `edit-blind` (11 of 20) and `detail-blind` (15 of 24) gave the same results on both versions, same port and same day, and false "done"
+  reports stayed at 4 over these four sets. Six single tasks with repeated presses ended the same too. The other 18 sets were not run again in full,
+  and it was not tested on new unseen pages. Two rare gaps are known, and both can end in a false "done": an unusual way to ask for a limit ("I want a
+  message at seven tubs left") is taken as a count, and a form that only previews the value on the first press has its second press refused.
+- **Still wrong:** "to be delivered on Friday" can tick "Delivered" (found in review), and a count that saves at once outside a form is left as it was
+  (`db_plates`).
 
 ### Forms that stopped part way
 

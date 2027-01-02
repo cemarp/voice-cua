@@ -7,6 +7,7 @@ import json
 import re
 import threading
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -81,6 +82,8 @@ class Task:
     pairs: set[tuple[str, str]] = field(default_factory=set)  # the same, of all entries that were sent
     sent_as: set[frozenset] = field(default_factory=set)  # and the pages of those
     sent_by: list[str] = field(default_factory=list)  # and the buttons that sent them
+    was: dict[str, str] = field(default_factory=dict)  # what the fields said before they were filled in
+    put_in: tuple = ()  # a button that changed a value on the page to the one entered, and the page after that
     closed: dict[str, str] = field(default_factory=dict)  # the entry that was sent, if the page shows that it took it
     closed_by: str = ""  # and the button that sent it
     ways: set[str] = field(default_factory=set)  # buttons pressed with nothing filled in, such as "Edit" of a row
@@ -781,14 +784,41 @@ class Agent:
             problem, often = records.other_record(step, e, obs, said), 1
         if not problem:
             problem = records.adds_instead(step, e, obs, said) or records.no_name(step, e, obs)
-        if not problem:
-            problem, often = records.only_a_limit(step, e, obs, said), 2
+        if not problem and (right := records.instead_of_limit(step, e, obs, said)):
+            self._not_the_limit(task, obs, e, right[0], what, records.only_a_limit(step, e, obs, said))
+            return True
         if not problem or task.misdirected.get(key := _key(e), 0) >= often:
             return False
         task.misdirected[key] = task.misdirected.get(key, 0) + 1
         task.history.append(what + _HELD + problem)
         self.log(f"  held back: {what}, {problem}")
         return True
+
+    def _not_the_limit(self, task: Task, obs: Observation, e: Element, right: Element, what: str, problem: str
+                       ) -> None:
+        """Open the count of a thing in place of changing its limit. Told to, a small model tries the limit again."""
+        key = "limit", right.label
+        task.misdirected[key] = task.misdirected.get(key, 0) + 1
+        if task.misdirected[key] > 4:  # better no change than one to the limit
+            with self._cv:
+                self._check()
+                self._finish_locked("failed", "I stopped, because I kept ending up at a limit in place of how many "
+                                              "there are. I left the limit as it was. Please check the count.")
+            return
+        opened = any(f'"{right.label}" -> ok' in h or f'"{right.label}" -> now' in h for h in task.history)
+        task.history.append(what + _HELD + problem + (". It was opened already" if opened else ""))
+        self.log(f"  held back: {what}, {problem}")
+        if not opened:
+            at = sorted((obs.elements.index(e), obs.elements.index(right)))
+            beside = any(o.editable and o.value.strip() and o is not e and (
+                at[0] < n < at[1] or abs(o.frame[1] - right.frame[1]) < 12)
+                for n, o in enumerate(obs.elements))  # a number that the user left there
+            if not task.effects and not task.filled and not beside and safety.only_opens(right.label):
+                task.approved = right.label  # the user named this thing, and nothing was changed that it could save
+            try:
+                self._steps(task, obs, [right], [{"do": "click", "id": 1}])
+            finally:
+                task.approved = ""
 
     def _keeps(self, r: details.Row, want: str, request: str) -> bool:
         """Whether what the form says fits the request better after all."""
@@ -1344,7 +1374,8 @@ class Agent:
                     task.last_useless, task.last_kind = False, "refused"
                     self._count(task, step, describe(step, e, beside), obs)
                     return
-                if self._sent_before(task) and (e.label in task.sent_by or _shape(obs, e) in task.sent_as):
+                if task.put_in == (e.label, obs.signature()) or self._sent_before(task) and (
+                        e.label in task.sent_by or _shape(obs, e) in task.sent_as):
                     said = "refused: the same was sent already and it worked. Do not send it twice"
                     task.history.append(f"{describe(step, e, beside)} -> {said}")
                     task.last_useless, task.last_kind = False, "refused"
@@ -1592,6 +1623,7 @@ class Agent:
             if at is not None and at.editable and not re.search(
                     r"search|find|filter|sort", f"{at.role} {at.label}", re.I):
                 now = same.value if (same := _rematch(at, after)) else ""  # other lines may have a field of that name
+                task.was.setdefault(at.label, at.value.strip())
                 task.entry[at.label] = now.partition(" (options: ")[0].strip()
                 task.typed.add((at.label, task.entry[at.label].lower()))
                 task.shapes.add(_shape(before, at))
@@ -1660,12 +1692,16 @@ class Agent:
             task.last, task.last_by, task.again_by = dict(task.filled), e.label if e is not None else "", ""
             task.righted.clear()  # the next form starts over
         if task.entry and details.is_final(e) and after.signature() != before.signature():
+            edits = any(records.changes(x) for x in _pressed(task))  # otherwise it may be one more of something
+            task.put_in = (e.label, after.signature()) if edits and _replaced(
+                before, after, task.entry, task.was) else ()
             if news or not _ON.match(e.label):  # there is more of it after "Next"; the last page may only show it
                 task.closed = task.entry if _taken(before, after, task.entry, news) else {}
                 task.pairs |= task.typed
                 task.sent_as |= task.shapes | {_shape(before, e)}
                 task.closed_by = e.label
                 task.entry, task.shapes, task.typed, task.over = {}, set(), set(), False
+                task.was.clear()
         elif e is not None and not task.entry and after.signature() != before.signature():
             if what not in task.ways:
                 task.closed = {}  # that may have undone it
@@ -1867,6 +1903,18 @@ def _taken(before: Observation, after: Observation, entry: dict[str, str], news:
     if any(_FAILED.search(x) for x in texts):
         return False
     return news or any(len(v) > 1 and v != "yes" and v.lower() in x for v in entry.values() for x in texts)
+
+
+def _replaced(before: Observation, after: Observation, entry: dict[str, str], was: dict[str, str]) -> bool:
+    """Whether the page now shows a value that was entered in the place of the one that the field had before, such as 7
+    for 15 in a list, with the form still open. Then a value was corrected and nothing was added, so the same press
+    again can do no good. A total that began at 0 may have been added to."""
+    old, new = (Counter(o.label for o in x.elements if not o.interactive and o.label) for x in (before, after))
+    came, went = new - old, old - new
+    fields = {(o.label, o.value.partition(" (options: ")[0].strip()) for o in after.elements if o.editable}
+    return came.total() == went.total() == 1 and any(
+        v in came and (k, v) in fields and was.get(k) in went and not _COUNTER.fullmatch(was[k])
+        for k, v in entry.items())
 
 
 def _is_so(obs: Observation, words: str, report: str) -> bool:

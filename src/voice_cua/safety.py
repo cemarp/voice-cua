@@ -158,6 +158,14 @@ def harmless(label: str) -> bool:
     return all(not p or any(h.fullmatch(p) for h in (_HARMLESS[:-2] if n else _HARMLESS)) for n, p in enumerate(parts))
 
 
+def only_opens(label: str) -> bool:
+    """Whether "Adjust Blue glaze" has no word in it that can cost money, reach somebody or destroy something. This is
+    not enough to press it without asking: it also has to be known that the user meant this thing, and that nothing was
+    filled in that it could save."""
+    return bool(re.match(r"(adjust|edit|change|amend|modify|correct)\b", label.strip(), re.I)) and not (
+        _RISKY.search(label) or _WEIGHTY.search(label) or _PRICE.search(label) or _DESTROYS.search(label))
+
+
 def _pointed_at(label: str, request: str, whole: bool = False) -> bool:
     """Whether the user asked to open or press the thing with this name, as in "play Slow River". A short label has to
     be named in full; for a long one, such as a whole message in a list, the start is enough, unless `whole` is set."""

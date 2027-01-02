@@ -30,8 +30,10 @@ _NEW_PERSON = _re(r"\W*(new|add|create)( (a|new))? (member|person|contact|custom
                   r"user|volunteer|employee)\W*")
 _LIMIT = _re(r"\b(warn|warning|alert|reorder)\b")
 _LEFT = _re(r"\b(stock ?(count|take)|counted|left|remaining)\b")
-_OF_LIMITS = _re(r"\b(warn\w*|alert\w*|tell|remind\w*|notify|below|under|limit\w*|least|most|min\w*|max\w*|reorder\w*|"
-                 r"fewer|less|when|if|always)\b")
+_OF_LIMITS = _re(r"\b(warn\w*|alert\w*|tell|remind\w*|notify|below|under|limit\w*|least|most|min\w*|max\w*|"
+                 r"re-?order\w*|order (point|level|at|when|once|quantity)|(next|each|at a) time|let me know|"
+                 r"heads[- ]up|threshold\w*|trigger\w*|flag (it|the|me|this|that|a|up)|low[- ](stock|level|point)\w*|"
+                 r"(safety|critical|alarm) (stock|level)\w*|fewer|less|when|if|always)\b")
 
 
 def _stems(text: str) -> set[str]:
@@ -52,6 +54,11 @@ def _named(obs: Observation, request: str, as_written: bool = True) -> list[tupl
             if said:
                 found.append((o, name))
     return found
+
+
+def changes(label: str) -> bool:
+    """Whether a button opens something that is there already, to change it."""
+    return bool(_CHANGES.fullmatch(label))
 
 
 def other_record(step: dict, e: Element | None, obs: Observation, request: str) -> str | None:
@@ -92,15 +99,22 @@ def adds_instead(step: dict, e: Element | None, obs: Observation, request: str) 
     return None
 
 
-def only_a_limit(step: dict, e: Element | None, obs: Observation, request: str) -> str | None:
-    """Why a step has to wait: it sets when to warn about a thing, and the user said how many there are."""
+def instead_of_limit(step: dict, e: Element | None, obs: Observation, request: str) -> tuple[Element, str] | None:
+    """The button that opens the count of a thing, and its name, if a step sets when to warn about it although the user
+    said how many there are."""
     if (step["do"] != "fill" or e is None or e.role != "textfield" or not _LIMIT.search(e.label)
+            or not re.fullmatch(r"\s*\d+\s*", step.get("text", ""))
             or _OF_LIMITS.search(request) or not _LEFT.search(request)):
         return None
     fit = [(o, name) for o, name in _named(obs, request, as_written=False) if name.lower() in e.label.lower()]
-    if len(fit) != 1:
+    return fit[0] if len(fit) == 1 else None
+
+
+def only_a_limit(step: dict, e: Element | None, obs: Observation, request: str) -> str | None:
+    """Why such a step has to wait."""
+    if (right := instead_of_limit(step, e, obs, request)) is None:
         return None
-    return f'that is a limit for {fit[0][1][:50]}, and not how many there are. Use "{fit[0][0].label[:60]}"'
+    return f'that is a limit for {right[1][:50]}, and not how many there are. Use "{right[0].label[:60]}"'
 
 
 def only_an_article(step: dict, e: Element | None, request: str) -> bool:

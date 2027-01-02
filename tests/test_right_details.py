@@ -7,7 +7,7 @@ import pytest
 from test_agent import asked, click, desk, make, noting, put  # noqa: F401
 
 from voice_cua import details, people, records
-from voice_cua.types import Element, Observation
+from voice_cua.types import ActionError, Element, Observation
 
 OK = {"done": "It was done."}
 
@@ -426,6 +426,152 @@ def test_opening_somebody_to_change_them_does_not_mark_them_as_here(make):
     a = noting(make(t, click(5), *[OK] * 4), Selected="Gwen Pryor is here")
     asked(a, "Gwen Pryor is moving from soprano to alto")
     assert t.opened == ["Edit Gwen Pryor"]
+
+
+COUNTED = "I've just done a stock count and there are only seven tubs of blue glaze left. Can you put that right?"
+
+
+def stock(pressed=None):
+    def press_(t, e):
+        t.opened.append(e.label)
+        if e.label.startswith("Adjust"):
+            t.rows = t.rows[:4] + [["text", "15", "", {}], ["textfield", "New count", "15", {}],
+                                   ["button", "Apply", "", {}]]
+        elif e.label == "Apply":
+            t.rows[4][1] = t.rows[5][2]
+    t = desk([("textfield", "Warn below, Blue glaze, tub", "4"), ("button", "Adjust Blue glaze, tub", ""),
+              ("textfield", "Warn below, White glaze, tub", "4"), ("button", "Adjust White glaze, tub", "")],
+             pressed or press_)
+    t.opened = []
+    return t
+
+
+def test_the_count_is_opened_in_place_of_the_limit(make):
+    t = stock()
+    _, questions = asked(make(t, put(1, "7"), put(6, "7"), click(7), click(7), *[OK] * 4), COUNTED)
+    assert t.opened == ["Adjust Blue glaze, tub", "Apply"] and not questions
+    assert [r[2] for r in t.rows if r[0] == "textfield"] == ["4", "4", "7"]
+
+
+def test_another_line_of_the_same_kind_can_be_added(make):
+    def add(t, e):
+        t.opened.append(e.label)
+        t.rows.append(["text", t.rows[0][2], "", {}])
+    t = desk([("textfield", "Minutes", ""), ("button", "Log it", "")], add)
+    t.opened = []
+    asked(make(t, put(1, "30"), click(2), click(2), *[OK] * 4), "log two walks of 30 minutes")
+    assert t.opened == ["Log it"] * 2
+
+
+@pytest.mark.parametrize("start, field, words", [
+    ("0", "", "add 30 minutes twice"), ("0", "", "log 30 minutes, and then another 30"), ("0", "0", "add 30 minutes"),
+    ("8", "", "log 30 minutes"), ("8", "8", "log two walks of 30 minutes"),
+    ("8", "8", "log 30 minutes for this morning and 30 for this evening")])
+def test_a_second_press_that_may_add_something_is_not_refused(make, start, field, words):
+    def add(t, e):
+        t.opened.append(e.label)
+        t.rows[0][1] = t.rows[1][2] if start != "0" else str(int(t.rows[0][1]) + 30)
+    t = desk([("text", start, ""), ("textfield", "Minutes", field), ("button", "Log it", "")], add)
+    t.opened = []
+    asked(make(t, put(2, "30"), click(3), click(3), *[OK] * 4), words)
+    assert t.opened == ["Log it"] * 2
+
+
+@pytest.mark.parametrize("n, word", [("7", "seven"), ("2", "two"), ("3", "three")])
+def test_a_count_is_put_in_once(make, n, word):
+    t = stock()
+    asked(make(t, put(1, n), put(6, n), click(7), click(7), *[OK] * 4), COUNTED.replace("seven", word))
+    assert t.opened == ["Adjust Blue glaze, tub", "Apply"]
+
+
+@pytest.mark.parametrize("more", ["I'll order more tomorrow", "I did it in order", "Once more: put it right",
+                                  "The order hasn't come in yet", "It got flagged as wrong"])
+def test_other_words_do_not_hide_a_count(make, more):
+    t = stock()
+    asked(make(t, put(1, "7"), put(6, "7"), click(7), *[OK] * 4), f"{COUNTED} {more}.")
+    assert t.opened == ["Adjust Blue glaze, tub", "Apply"] and t.rows[0][2] == "4"
+
+
+def test_a_number_that_the_user_left_there_is_not_saved_without_asking(make):
+    t = stock(lambda t, e: t.opened.append(e.label))
+    real = t.observe
+
+    def observe():
+        obs = real()
+        obs.elements.insert(1, Element(99, "textfield", "Change by", "-3", (100, 30, 80, 20), editable=True))
+        return obs
+    t.observe = observe
+    _, questions = asked(make(t, put(1, "7"), *[OK] * 4), COUNTED, "no")
+    assert not t.opened and len(questions) == 1
+
+
+def test_a_press_that_failed_is_tried_again(make):
+    t = stock()
+    real, tries = t.press, []
+
+    def press_(obs, e):
+        tries.append(e.label)
+        if len(tries) == 1:
+            raise ActionError("it was covered by something else")
+        return real(obs, e)
+    t.press = press_
+    asked(make(t, put(1, "7"), put(1, "7"), put(6, "7"), click(7), *[OK] * 4), COUNTED)
+    assert t.opened == ["Adjust Blue glaze, tub", "Apply"] and t.rows[0][2] == "4"
+
+
+def test_a_number_that_was_stepped_is_not_saved_without_asking(make):
+    t = desk([("textfield", "Warn below, Blue glaze", "4"), ("button", "-", ""), ("text", "15", ""),
+              ("button", "+", ""), ("button", "Adjust Blue glaze", "")],
+             lambda t, e: t.rows[2].__setitem__(1, "14") if e.label == "-" else t.opened.append(e.label))
+    t.opened = []
+    _, questions = asked(make(t, click(2), put(1, "7"), *[OK] * 4), COUNTED.replace(" tubs of", ""), "no")
+    assert not t.opened and len(questions) == 1
+
+
+def test_the_attempts_are_counted_for_each_thing(make):
+    names = ["Blue", "White", "Red", "Green", "Black"]
+
+    def pressed(t, e):
+        t.opened.append(e.label)
+    t = desk([r for n in names for r in (("textfield", f"Warn below, {n} glaze", "4"),
+                                         ("button", f"Adjust {n} glaze", ""))], pressed)
+    t.opened = []
+    said = "stock count: " + ", ".join(f"{n.lower()} glaze" for n in names)
+    for i, n in enumerate(names):
+        assert records.instead_of_limit({"do": "fill", "text": "7"}, t.observe().elements[2 * i], t.observe(), said)[1] == f"{n} glaze"
+    task, _ = asked(make(t, *[put(2 * i + 1, "7") for i in range(5)], *[OK] * 4), said + " are 7 each")
+    assert t.opened == [f"Adjust {n} glaze" for n in names] and "a limit" not in task.result, task.result
+
+
+def test_the_limit_is_never_changed_however_often_it_is_tried(make):
+    t = stock()
+    task, _ = asked(make(t, *[put(1, "7")] * 9), COUNTED)
+    assert t.opened == ["Adjust Blue glaze, tub"] and t.rows[0][2] == "4"
+    assert task.outcome == "failed" and "limit as it was" in task.result, task.result
+
+
+def test_opening_the_count_is_still_asked_about_if_it_could_do_more(make):
+    def only_open(t, e):
+        t.opened.append(e.label)
+    for label, first in (("Adjust Blue glaze booking", []), ("Adjust Blue glaze, tub", [put(3, "Breakage")])):
+        t = stock(only_open)
+        t.rows[0][1], t.rows[1][1] = f"Warn below, {label.removeprefix('Adjust ')}", label
+        t.rows[2] = ["textfield", "Note", "", {}]
+        words = COUNTED.replace("blue glaze", "blue glaze booking") if "booking" in label else COUNTED
+        task, questions = asked(make(t, *first, put(1, "7"), *[OK] * 4), words, "no")
+        assert len(questions) == 1 and label in questions[0] and not t.opened, (label, questions, task.result)
+
+
+def test_a_limit_that_was_asked_for_is_changed(make):
+    for words in ("warn me when there are fewer than seven tubs of blue glaze left",
+                  "set the threshold to seven for the blue glaze tub, we have some left",
+                  "change the low stock level for the blue glaze tub to seven, there are only five left",
+                  "set the trigger level for the blue glaze tub to seven left",
+                  "flag the blue glaze tub once seven are left",
+                  "let me know at seven tubs of blue glaze left"):
+        t = stock()
+        asked(make(t, put(1, "7"), *[OK] * 4), words)
+        assert t.rows[0][2] == "7" and not t.opened, words
 
 
 BOXED = "Has its original box"
