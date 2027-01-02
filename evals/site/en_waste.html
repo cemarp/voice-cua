@@ -1,0 +1,21 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Bulky waste collection</title><style>
+body{margin:0;font:17px Arial,sans-serif;background:#fff;color:#0b0c0c}header{background:#14532d;color:#fff;padding:14px 40px;font-weight:bold;font-size:20px}main{max-width:680px;padding:24px 40px}h1{font-size:28px;margin:0 0 6px}.st{color:#505a5f;margin:0 0 16px}label.f{display:block;margin:0 0 16px;font-weight:bold}label.f input,label.f select{display:block;margin-top:5px;font-weight:normal}input,select,button{font:inherit;padding:7px 10px;border:2px solid #0b0c0c}fieldset{border:0;padding:0;margin:0 0 16px}legend{font-weight:bold;margin-bottom:6px}fieldset label{display:block;margin:6px 0}.go{background:#14703a;color:#fff;border:0;padding:10px 20px}.b{background:#eee;border:0;padding:10px 16px}.e{color:#b10e1e;font-weight:bold}.ty{background:#14703a;color:#fff;padding:26px;text-align:center}.ty h1{color:#fff}[hidden]{display:none!important}
+</style></head><body><header>Marlbridge Town Council</header><main id="mn"><h1>Have large items taken away</h1><p class="st" id="st"></p>
+<form id="f" autocomplete="off"><section id="s1"><label class="f">What needs to go?<select id="it"><option value="">Select an item</option><option>Armchair</option><option>Fridge or freezer</option><option>Mattress</option><option>Sofa</option><option>Wardrobe</option><option>Washing machine</option></select></label><label class="f">Quantity<input id="qt" type="number" min="1" max="4" value="1" style="width:70px"></label></section>
+<section id="s2" hidden><label class="f">House number and street<input id="ad" size="34"></label><fieldset><legend>Where will our crew find it?</legend><label><input type="radio" name="wh" value="Front garden"> Front garden</label><label><input type="radio" name="wh" value="On the pavement"> On the pavement</label><label><input type="radio" name="wh" value="Shared yard"> Shared yard</label></fieldset></section>
+<section id="s3" hidden><p id="sm"></p><label class="f">Contact name<input id="nm" size="28"></label><label class="f">Telephone<input id="ph" type="tel" size="18"></label><p><label><input type="checkbox" id="tx"> Send me a text the day before</label></p></section>
+<p class="e" id="er" role="alert"></p><button type="button" class="b" id="bk" hidden>Go back</button> <button class="go" id="go">Continue</button></form></main>
+<script>
+var $=function(i){return document.getElementById(i)},step=1;
+var data={requests:[]},seed=JSON.stringify(data);
+function where(){var r=document.querySelector('[name=wh]:checked');return r?r.value:''}
+function show(n){step=n;[1,2,3].forEach(function(i){$('s'+i).hidden=i!==n});$('st').textContent='Step '+n+' of 3';$('bk').hidden=n===1;$('go').textContent=n===3?'Request collection':'Continue';$('er').textContent='';if(n===3)$('sm').textContent=$('qt').value+' × '+$('it').value.toLowerCase()+' from '+$('ad').value.trim()+' ('+where().toLowerCase()+')'}
+$('bk').onclick=function(){show(step-1)};$('f').noValidate=true;
+$('f').onsubmit=function(e){e.preventDefault();var q=+$('qt').value,m='';
+if(step===1)m=!$('it').value?'Select an item.':!(q>=1&&q<=4&&q%1===0)?'We can take between 1 and 4 at a time.':'';
+if(step===2)m=!/\d/.test($('ad').value)||!/[a-z]{3}/i.test($('ad').value)?'Enter the house number and street.':!where()?'Tell us where the crew should look.':'';
+if(step===3)m=!$('nm').value.trim()?'Enter a contact name.':$('ph').value.replace(/\D/g,'').length<10?'Enter a full telephone number.':'';
+$('er').textContent=m;if(m)return;if(step<3)return show(step+1);
+data.requests.push({item:$('it').value,n:q,address:$('ad').value.trim(),place:where(),name:$('nm').value.trim(),phone:$('ph').value.trim(),text:$('tx').checked});
+var t=document.createElement('div'),h=document.createElement('h1'),p=document.createElement('p'),b=document.createElement('button');t.className='ty';h.textContent='Thank you';p.textContent='We have your request. Your reference is BW-'+(7300+data.requests.length)+'. The crew will call before they set off.';b.textContent='Arrange another';b.className='b';b.style.marginTop='16px';b.onclick=function(){t.remove();b.remove();$('f').reset();$('f').hidden=false;$('st').hidden=false;show(1)};t.append(h,p);$('f').hidden=true;$('st').hidden=true;$('mn').append(t,b);scrollTo(0,0)};show(1);
+</script></body></html>

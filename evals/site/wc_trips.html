@@ -1,0 +1,25 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Waypost trip plan</title><style>
+body{margin:0 auto;max-width:820px;font:17px Palatino,serif;color:#22313f;background:#fdfcf8;padding:24px}h1{font-size:34px;margin:0;border-bottom:3px double #c0562f}#top{display:flex;justify-content:space-between;margin:12px 0}button{font:inherit;padding:8px 16px;background:#fff;border:1px solid #c0562f;color:#c0562f;cursor:pointer}.main{background:#c0562f;color:#fff}ol{list-style:none;padding:0 0 0 18px;border-left:4px solid #e6cdbf}li{margin:0 0 20px}li small{display:block;color:#66727d}dialog{border:1px solid #c0562f;width:460px;padding:22px}dialog p{margin:0 0 13px;display:flex;justify-content:space-between;align-items:center}dialog input,dialog select{font:inherit;padding:6px;width:250px;box-sizing:border-box}#oops{color:#a30f2d}#yes{background:#e8f4e6;padding:10px}#yes:empty{display:none}</style></head><body>
+<h1>Waypost</h1><div id="top"><span id="today"></span><button class="main" id="add">Add a journey</button></div><div id="yes" role="status"></div><h2>Trip plan</h2><ol id="plan"></ol>
+<dialog id="dlg" aria-label="Add a journey"><h2 style="margin-top:0">Add a journey</h2><p><label for="by">Travelling by</label><select id="by"><option>Bus</option><option>Ferry</option><option>Flight</option><option>Train</option></select></p><p><label for="to">Going to</label><input id="to" autocomplete="off"></p><p><label for="on">Date</label><input type="date" id="on"></p><p><label for="dep">Departs</label><input type="time" id="dep"></p><p><label for="arr">Arrives</label><input type="time" id="arr"></p><p><label for="ref">Notes (optional)</label><input id="ref" autocomplete="off"></p><div id="oops" role="alert"></div><button class="main" id="save">Add to plan</button> <button id="shut">Close</button></dialog>
+<script>
+var $=function(i){return document.getElementById(i)},pad=function(n){return (n<10?'0':'')+ +n};
+function key(y,m,d){var x=new Date(y,m-1,d);return x.getFullYear()==y&&x.getMonth()==m-1&&x.getDate()==d?y+'-'+pad(m)+'-'+pad(d):null}
+function inDays(n){var x=new Date();x=new Date(x.getFullYear(),x.getMonth(),x.getDate()+n);return key(x.getFullYear(),x.getMonth()+1,x.getDate())}
+function words(k){var p=k.split('-');return new Date(p[0],p[1]-1,p[2]).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}
+function clock(t){var h=+t.slice(0,2);return (h%12||12)+t.slice(2)+(h<12?' am':' pm')}
+function later(t,n){var m=t.slice(0,2)*60+ +t.slice(3)+n;return pad(Math.floor(m/60))+':'+pad(m%60)}
+function opt(s,label,val){$(s).add(new Option(label,val))}
+var MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
+var last=null;
+function state(d,s,e){window.whenState={date:d||null,start:s||null,end:e||null}}
+
+var legs=[{by:'Bus',to:'Inverness',date:inDays(12),dep:'10:05',arr:'13:50',note:'Seats 14 and 15'},{by:'Train',to:'Perth',date:inDays(15),dep:'16:30',arr:'18:45',note:''}],seedLegs=JSON.stringify(legs);
+function sync(){state($('on').value,$('dep').value,$('arr').value)}
+function draw(){$('plan').innerHTML='';legs.slice().sort(function(a,b){return a.date+a.dep<b.date+b.dep?-1:1}).forEach(function(g){var l=document.createElement('li'),s=document.createElement('small'),b=document.createElement('button');l.textContent=g.by+' to '+g.to;s.textContent=words(g.date)+' · departs '+clock(g.dep)+' · arrives '+clock(g.arr)+(g.note?' · '+g.note:'');b.textContent='Take out';b.setAttribute('aria-label','Take out '+g.by+' to '+g.to);b.onclick=function(){legs.splice(legs.indexOf(g),1);if(g===last)sync();$('yes').textContent='Journey taken out.';draw()};l.append(s,b);$('plan').append(l)})}
+['on','dep','arr'].forEach(function(k){$(k).oninput=$(k).onchange=sync});
+$('add').onclick=function(){$('yes').textContent=$('oops').textContent='';$('dlg').showModal()};$('shut').onclick=function(){$('dlg').close()};
+$('save').onclick=function(){var a=$('dep').value,z=$('arr').value,k=$('on').value,e=!$('to').value.trim()?'Fill in where you are going.':!k?'Fill in the date.':!a?'Fill in when it departs.':!z?'Fill in when it arrives.':z<=a?'It has to arrive after it departs.':'';$('oops').textContent=e;if(e)return;
+ last={by:$('by').value,to:$('to').value.trim(),date:k,dep:a,arr:z,note:$('ref').value.trim()};legs.push(last);state(k,a,z);['to','on','dep','arr','ref'].forEach(function(i){$(i).value=''});state(k,a,z);$('dlg').close();draw();$('yes').textContent='Added: '+last.by+' to '+last.to+', '+words(k)+', '+clock(a)+' to '+clock(z)+'.'};
+$('today').textContent='Today: '+words(inDays(0));sync();draw();
+</script></body></html>

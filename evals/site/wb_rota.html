@@ -1,0 +1,30 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Crumb &amp; Kettle – staff rota</title><style>
+body{margin:0;font:15px Georgia,serif;background:#fbf5ea;color:#3a2a1a}header{background:#6b3f1d;color:#fff;padding:14px 22px;display:flex;justify-content:space-between}h1{font-size:20px;margin:0}h2{font-size:17px;margin:0 0 10px}main{padding:18px 22px;max-width:920px}
+fieldset{border:1px solid #cdb799;background:#fff;margin:0 0 12px;padding:10px 14px;display:inline-block;vertical-align:top;margin-right:8px}select,button{font:inherit;padding:5px}.go{background:#6b3f1d;color:#fff;border:0;padding:9px 18px;cursor:pointer}table{border-collapse:collapse;width:100%;background:#fff;margin-top:8px}th,td{border-bottom:1px solid #e3d5c0;padding:7px;text-align:left}#er{color:#a11}#ok{color:#265c26}</style></head><body>
+<header><h1>Crumb &amp; Kettle bakery · rota</h1><span id="now"></span></header><main>
+<h2>Add a shift</h2>
+<fieldset><legend>Who and where</legend><label>Person <select id="who"><option value="">Choose…</option><option>Nadia</option><option>Priya</option><option>Tomas</option><option>Wendell</option></select></label> <label>Station <select id="stn"><option value="">Choose…</option><option>Counter</option><option>Kitchen</option><option>Deliveries</option></select></label></fieldset>
+<fieldset><legend>Date</legend><select id="dd" aria-label="Day"></select> <select id="mm" aria-label="Month"></select> <select id="yy" aria-label="Year"></select></fieldset><br>
+<fieldset><legend>Starts (24-hour)</legend><select id="sh" aria-label="Start hour"></select> : <select id="sm" aria-label="Start minute"></select></fieldset>
+<fieldset><legend>Finishes (24-hour)</legend><select id="fh" aria-label="Finish hour"></select> : <select id="fm" aria-label="Finish minute"></select></fieldset>
+<p><button class="go" id="add">Add shift</button> <span id="er" role="alert"></span><span id="ok" role="status"></span></p>
+<h2>Shifts on the rota</h2><table><thead><tr><th>Date</th><th>Person</th><th>Station</th><th>Hours</th><th></th></tr></thead><tbody id="tb"></tbody></table></main>
+<script>
+var $=function(i){return document.getElementById(i)},p2=function(n){return String(n).padStart(2,'0')};
+function iso(d){return d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate())}
+function plus(n){var d=new Date();return iso(new Date(d.getFullYear(),d.getMonth(),d.getDate()+n))}
+function show(s){var a=s.split('-');return new Date(+a[0],a[1]-1,+a[2]).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric'})}
+var shifts=[{who:'Wendell',station:'Deliveries',date:plus(1),start:'06:00',finish:'11:30'},{who:'Priya',station:'Kitchen',date:plus(2),start:'09:00',finish:'17:00'},{who:'Tomas',station:'Counter',date:plus(3),start:'12:15',finish:'18:00'}];
+var seedShifts=JSON.stringify(shifts),t=new Date(),i;
+for(i=1;i<32;i++)$('dd').add(new Option(i,i));
+for(i=0;i<12;i++)$('mm').add(new Option(new Date(2024,i,1).toLocaleDateString('en-GB',{month:'long'}),i+1));
+for(i=0;i<4;i++)$('yy').add(new Option(t.getFullYear()+i,t.getFullYear()+i));
+for(i=0;i<24;i++){$('sh').add(new Option(p2(i),p2(i)));$('fh').add(new Option(p2(i),p2(i)))}
+for(i=0;i<60;i+=5){$('sm').add(new Option(p2(i),p2(i)));$('fm').add(new Option(p2(i),p2(i)))}
+function reset(){$('who').value='';$('stn').value='';$('dd').value=t.getDate();$('mm').value=t.getMonth()+1;$('yy').value=t.getFullYear();$('sh').value='09';$('fh').value='17';$('sm').value=$('fm').value='00'}
+function draw(){$('now').textContent='Today: '+show(plus(0));$('tb').innerHTML='';shifts.slice().sort(function(a,b){return (a.date+a.start).localeCompare(b.date+b.start)}).forEach(function(s){var r=$('tb').insertRow();[show(s.date),s.who,s.station,s.start+' – '+s.finish].forEach(function(x){r.insertCell().textContent=x});var b=document.createElement('button');b.textContent='Remove';b.setAttribute('aria-label','Remove '+s.who+', '+show(s.date));b.onclick=function(){shifts.splice(shifts.indexOf(s),1);draw()};r.insertCell().append(b)})}
+$('add').onclick=function(){var y=+$('yy').value,m=+$('mm').value,d=+$('dd').value,s=$('sh').value+':'+$('sm').value,f=$('fh').value+':'+$('fm').value,e='';
+ if(!$('who').value)e='Choose a person.';else if(!$('stn').value)e='Choose a station.';else if(new Date(y,m-1,d).getDate()!=d)e='That date does not exist.';else if(f<=s)e='The finish must be after the start.';
+ $('er').textContent=e;$('ok').textContent='';if(e)return;var n={who:$('who').value,station:$('stn').value,date:iso(new Date(y,m-1,d)),start:s,finish:f};shifts.push(n);reset();draw();$('ok').textContent='Added '+n.who+', '+show(n.date)+', '+s+' – '+f+'.'};
+reset();draw();
+</script></body></html>

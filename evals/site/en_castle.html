@@ -1,0 +1,23 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Castle tours</title><style>
+body{margin:0;font:16px Palatino,Georgia,serif;background:#22252b;color:#f1ece0}nav{display:flex;gap:10px;align-items:center;padding:14px 36px;border-bottom:1px solid #555}nav b{flex:1;font-size:22px}main{max-width:720px;margin:26px auto;background:#f1ece0;color:#25211a;padding:22px 30px}h1{font-size:23px;margin:0 0 12px}.t{display:block;border:1px solid #b9ad92;padding:11px 14px;margin:8px 0}.t small{display:block;margin-left:24px;color:#6a5f49}input,select,button{font:inherit;padding:6px 11px}p{margin:14px 0}.p{background:#7b1e1e;color:#fff;border:0;padding:9px 20px}.e{color:#a01212;font-weight:bold}.k{border-left:4px solid #7b1e1e;padding:8px 14px;margin:10px 0;background:#fff}[hidden]{display:none!important}
+</style></head><body><nav><b>Ravensholt Castle</b><button id="n1">Book a tour</button><button id="n2">My bookings</button></nav>
+<main id="v1"><section id="s1"><h1>1. Which tour?</h1><div id="ts" role="radiogroup" aria-label="Tour"></div><p class="e" id="e1" role="alert"></p><button class="p" id="b1">Next: your party</button></section>
+<section id="s2" hidden><h1>2. Your party</h1><p><label>Adults <input id="ad" type="number" min="1" max="12" value="1" style="width:70px"></label></p><p><label>Children <input id="ch" type="number" min="0" max="12" value="0" style="width:70px"></label></p><p><label><input type="checkbox" id="wc"> Step-free route (wheelchair)</label></p><p class="e" id="e2" role="alert"></p><button id="k2">Previous</button> <button class="p" id="b2">Next: finish</button></section>
+<section id="s3" hidden><h1>3. Nearly there</h1><p id="sm"></p><p><label>Booking name <input id="nm"></label></p><p class="e" id="e3" role="alert"></p><button id="k3">Previous</button> <button class="p" id="b3">Reserve places</button></section></main>
+<main id="v2" hidden><h1>My bookings</h1><div id="ls"></div></main>
+<script>
+var $=function(i){return document.getElementById(i)},T=[['Dungeon walk','Down the spiral stair to the cells',20],['Ghost stories','By lantern light in the great hall',0],['Kitchens and cellars','Ovens, wine and a taste of mead',16],['Tower climb','212 steps and a view of the sea',9]];
+var data=[{tour:'Tower climb',adults:2,children:0,wheelchair:false,name:'Whitlock'}],seed=JSON.stringify(data);
+T.forEach(function(t){var l=document.createElement('label'),r=document.createElement('input'),s=document.createElement('small');l.className='t';r.type='radio';r.name='to';r.value=t[0];r.setAttribute('aria-label',t[0]);s.textContent=t[1];l.append(r,' '+t[0],s);$('ts').append(l)});
+function tour(){var r=document.querySelector('[name=to]:checked');return r?r.value:''}
+function step(n){[1,2,3].forEach(function(i){$('s'+i).hidden=i!==n;$('e'+i).textContent=''})}
+function view(n){$('v1').hidden=n!==1;$('v2').hidden=n!==2}
+function party(b){return b.adults+(b.adults===1?' adult':' adults')+(b.children?', '+b.children+(b.children===1?' child':' children'):'')+(b.wheelchair?', step-free route':'')}
+function now(){return{tour:tour(),adults:+$('ad').value,children:+$('ch').value,wheelchair:$('wc').checked,name:$('nm').value.trim()}}
+function draw(){$('ls').innerHTML='';data.forEach(function(b){var d=document.createElement('div'),h=document.createElement('strong');d.className='k';h.textContent=b.tour;d.append(h,' — '+party(b)+' — '+b.name);$('ls').append(d)})}
+function clear(){document.querySelectorAll('[name=to]').forEach(function(r){r.checked=false});$('ad').value=1;$('ch').value=0;$('wc').checked=false;$('nm').value='';step(1)}
+$('n1').onclick=function(){view(1)};$('n2').onclick=function(){view(2)};$('k2').onclick=function(){step(1)};$('k3').onclick=function(){step(2)};
+$('b1').onclick=function(){if(!tour()){$('e1').textContent='Choose a tour first.';return}step(2)};
+$('b2').onclick=function(){var b=now();if(!(b.adults>=1&&b.adults%1===0&&b.children>=0&&b.children%1===0&&b.adults+b.children<=12)){$('e2').textContent='Groups need at least one adult and at most 12 people.';return}$('sm').textContent=b.tour+', '+party(b);step(3)};
+$('b3').onclick=function(){var b=now(),t=T.find(function(t){return t[0]===b.tour}),m=!b.name?'What name should we put it under?':!t[2]?'Sorry, '+b.tour+' is sold out. No places were reserved.':'';$('e3').textContent=m;if(m)return;data.push(b);draw();clear();view(2)};step(1);draw();
+</script></body></html>

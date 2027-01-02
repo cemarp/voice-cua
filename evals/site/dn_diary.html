@@ -1,0 +1,22 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>My health diary</title><style>
+body{margin:0;font:16px Georgia,serif;background:#e9eef2;color:#233}main{max-width:820px;margin:20px auto;background:#fff;padding:24px 32px;border-radius:6px}h1{margin:0 0 4px;font-size:26px}h2{font-size:18px;margin:22px 0 8px}select,input,textarea,button{font:inherit;padding:6px 8px}label{margin-right:14px}#grid{display:flex;flex-wrap:wrap;gap:12px;align-items:end}#grid label{display:flex;flex-direction:column;font-size:14px;margin:0}.e{border-top:1px solid #d3dbe1;padding:10px 0}.e small{color:#567}.e button{float:right}aside{background:#f4f7e8;padding:12px 16px;margin-top:22px}#err{color:#a22}</style></head><body><main>
+<h1>My health diary</h1><div>Only you can see this diary.</div>
+<h2>How have you been?</h2><div id="grid"><label>What was it <select id="kind"><option value="">Pick one</option><option>Headache</option><option>Dizziness</option><option>Poor sleep</option><option>Sore back</option></select></label>
+<label>Part of the day <select id="part"><option>Morning</option><option>Afternoon</option><option selected>Evening</option><option>Night</option></select></label>
+<label>How bad (1 to 10) <select id="bad"><option value="">-</option></select></label><label>Note <input id="note" size="30" autocomplete="off"></label><button id="write">Write it down</button></div><p id="err" role="alert"></p>
+<h2>Entries</h2><div id="list"></div>
+<aside><h2 style="margin-top:0">Daily nudge</h2><label><input type="checkbox" id="on"> Remind me to fill in the diary</label><label>at <select id="at"></select></label><br><small>Changes to the nudge take effect straight away.</small></aside></main>
+<script>
+var $=function(i){return document.getElementById(i)};
+var entries=[{kind:'Dizziness',day:'Sunday',part:'Afternoon',bad:4,note:'after the long walk'},{kind:'Poor sleep',day:'Friday',part:'Night',bad:5,note:''},{kind:'Headache',day:'Wednesday',part:'Evening',bad:3,note:'screen all day'}];
+var seedEntries=JSON.stringify(entries),nudge={on:false,at:'20:00'},editing=-1,i;
+for(i=1;i<11;i++)$('bad').add(new Option(i,i));
+for(i=36;i<46;i++){var h=Math.floor(i/2),m=i%2?'30':'00';$('at').add(new Option((h-12)+':'+m+' pm',h+':'+m))}$('at').value=nudge.at;
+function el(t,x){var e=document.createElement(t);if(x!=null)e.textContent=x;return e}
+function draw(){$('list').innerHTML='';entries.forEach(function(e,n){var d=el('div');d.className='e';
+ if(n===editing){var a=el('label','How bad '),s=el('select'),b=el('label','Note '),t=el('input'),k=el('button','Keep changes'),c=el('button','Never mind');for(var j=1;j<11;j++)s.add(new Option(j,j));s.value=e.bad;s.id='ebad';t.value=e.note;t.id='enote';a.append(s);b.append(t);k.onclick=function(){e.bad=+s.value;e.note=t.value.trim();editing=-1;draw()};c.onclick=function(){editing=-1;draw()};d.append(el('strong',e.kind+', '+e.day+' '),a,b,k,c)}
+ else{var p=el('button','Edit');p.setAttribute('aria-label','Edit '+e.kind+', '+e.day);p.onclick=function(){editing=n;draw()};d.append(p,el('strong',e.kind),el('span',' · '+e.bad+' out of 10'),el('br'),el('small',e.day+', '+e.part.toLowerCase()+(e.note?' · '+e.note:'')))}
+ $('list').append(d)})}
+$('write').onclick=function(){var x=!$('kind').value?'Pick what it was.':!$('bad').value?'Say how bad it was, from 1 to 10.':'';$('err').textContent=x;if(x)return;entries.unshift({kind:$('kind').value,day:'Today',part:$('part').value,bad:+$('bad').value,note:$('note').value.trim()});editing=-1;$('kind').value=$('bad').value=$('note').value='';draw()};
+$('on').onchange=function(){nudge.on=this.checked};$('at').onchange=function(){nudge.at=this.value};draw();
+</script></body></html>

@@ -1,0 +1,68 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Larkspur Calendar</title><style>
+body{margin:0;font:14px system-ui;color:#223;background:#fff}header{display:flex;gap:10px;align-items:center;padding:10px 16px;border-bottom:1px solid #dde}
+h1{font-size:18px;margin:0 20px 0 0;color:#5a3fb0}h2{font-size:18px;margin:0 12px}button{font:inherit;cursor:pointer}header button{padding:5px 12px;border:1px solid #ccd;border-radius:6px;background:#fff}
+main{display:flex}aside{width:220px;padding:14px;border-right:1px solid #dde;flex:none}aside h3{font-size:13px;margin:6px 0}aside ul{list-style:none;padding:0}aside li{margin:5px 0}
+#grid{flex:1;display:grid;grid-template-columns:repeat(7,1fr)}.dow{padding:4px 6px;font-size:12px;color:#667;text-align:center}
+.day{height:92px;border:1px solid #e6e6ee;margin:-1px 0 0 -1px;padding:3px;overflow:hidden;cursor:pointer}.day:hover{background:#f7f5ff}.out{background:#fafafa;color:#99a}
+.num{font-size:12px;display:inline-block;padding:2px 6px}.today .num{background:#5a3fb0;color:#fff;border-radius:10px}
+.chip{display:block;width:100%;text-align:left;border:0;border-radius:4px;background:#e4dcff;font-size:11.5px;padding:2px 5px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.chip.family{background:#d5f0dc}
+.pop{position:fixed;left:50%;top:110px;transform:translateX(-50%);width:380px;background:#fff;border:1px solid #bbc;border-radius:10px;box-shadow:0 8px 30px #0003;padding:16px}
+.pop label{display:block;margin:8px 0 2px;font-size:12px;color:#556}.pop input,.pop select,.pop textarea{font:inherit;padding:6px;box-sizing:border-box}.pop input,.pop textarea{width:100%}.row{display:flex;gap:10px}
+.acts{display:flex;gap:8px;margin-top:14px;justify-content:flex-end}.acts button{padding:6px 14px;border-radius:6px;border:1px solid #ccd;background:#fff}.acts .pri{background:#5a3fb0;color:#fff}.err{color:#b00}[hidden]{display:none!important}
+#toast{position:fixed;left:20px;bottom:20px;background:#223;color:#fff;padding:10px 16px;border-radius:6px}</style></head><body>
+<header><h1>Larkspur</h1><button id="todayBtn">Today</button><button id="prev" aria-label="Previous month">‹</button><button id="next" aria-label="Next month">›</button><h2 id="title" aria-live="polite"></h2><span id="now" style="margin-left:auto;color:#667"></span></header>
+<main><aside><h3>My calendars</h3><label><input type="checkbox" checked data-cal="personal"> Personal</label><br><label><input type="checkbox" checked data-cal="family"> Family</label>
+<h3 style="margin-top:24px">To-do</h3><ul id="todos"></ul><input id="todoIn" placeholder="Add a to-do" aria-label="Add a to-do" style="width:130px;padding:5px"> <button id="todoAdd">Add</button></aside>
+<div id="grid" role="grid"></div></main>
+<div class="pop" id="quick" role="dialog" aria-label="Add event" hidden><strong id="qdate"></strong>
+<label for="qt">Title</label><input id="qt" placeholder="Add title"><div class="row"><div><label for="qs">From</label><select id="qs"></select></div><div><label for="qe">To</label><select id="qe"></select></div></div>
+<div id="more" hidden><label for="ql">Location</label><input id="ql"><label for="qc">Calendar</label><select id="qc"><option value="personal">Personal</option><option value="family">Family</option></select><label for="qn">Notes</label><textarea id="qn" rows="2"></textarea></div>
+<div class="err" id="qerr" role="alert"></div><div class="acts"><button id="moreBtn" style="margin-right:auto">More options</button><button id="qx">Cancel</button><button class="pri" id="qsave">Save</button></div></div>
+<div class="pop" id="card" role="dialog" aria-label="Event details" hidden><h3 id="ct" style="margin:0 0 8px"></h3><div id="cb"></div><div class="acts"><button id="cdel">Delete</button><button id="cedit">Edit</button><button class="pri" id="cx">Close</button></div></div>
+<div id="toast" role="status" hidden></div>
+<script>
+var $=function(i){return document.getElementById(i)};
+function iso(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+function plus(n){var d=new Date();return iso(new Date(d.getFullYear(),d.getMonth(),d.getDate()+n))}
+function dt(s){var a=s.split('-');return new Date(+a[0],a[1]-1,+a[2])}
+function t12(t){var h=+t.slice(0,2);return (h%12||12)+':'+t.slice(3)+(h<12?' AM':' PM')}
+function mins(t){return +t.slice(0,2)*60+ +t.slice(3)}
+function hm(m){return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0')}
+function long(s){return dt(s).toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',year:'numeric'})}
+var events=[
+{id:1,title:'Pottery class',date:plus(3),start:'18:45',end:'20:15',location:'Clay Corner Studio',cal:'personal',notes:''},
+{id:2,title:'Pottery class',date:plus(10),start:'18:45',end:'20:15',location:'Clay Corner Studio',cal:'personal',notes:''},
+{id:3,title:'Winter and spring school concert',date:plus(9),start:'19:30',end:'21:00',location:'Hillcrest Middle School gym',cal:'family',notes:'Theo needs his black shirt'},
+{id:4,title:'Theo soccer practice',date:plus(2),start:'16:00',end:'17:15',location:'North field',cal:'family',notes:''},
+{id:5,title:'Lunch with Renata',date:plus(1),start:'12:30',end:'13:30',location:'Pho Saigon',cal:'personal',notes:''},
+{id:6,title:'Car service',date:plus(-4),start:'08:30',end:'09:30',location:'Dunn Auto',cal:'personal',notes:''},
+{id:7,title:'Theo piano recital',date:plus(23),start:'14:00',end:'15:00',location:'Wexler Hall',cal:'family',notes:''}];
+var todos=[{text:'Renew library cards',done:false},{text:'Return the drill to Omar',done:false},{text:'Order printer ink',done:true}];
+var seedEvents=JSON.stringify(events),seedTodos=JSON.stringify(todos);
+var nextId=101,view=new Date();view=new Date(view.getFullYear(),view.getMonth(),1);var curDate=null,editing=null,shown=null,hiddenCals={};
+for(var m=0;m<1440;m+=15){['qs','qe'].forEach(function(k){$(k).add(new Option(t12(hm(m)),hm(m)))})}
+function toast(s){$('toast').textContent=s;$('toast').hidden=false;clearTimeout(toast.t);toast.t=setTimeout(function(){$('toast').hidden=true},5000)}
+function draw(){
+ $('title').textContent=view.toLocaleDateString('en-US',{month:'long',year:'numeric'});$('now').textContent='Today is '+long(plus(0));
+ var g=$('grid');g.innerHTML='';['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].forEach(function(x){var e=document.createElement('div');e.className='dow';e.textContent=x;g.append(e)});
+ for(var i=0;i<42;i++){(function(){var d=new Date(view.getFullYear(),view.getMonth(),1-view.getDay()+i),s=iso(d),c=document.createElement('div');
+  c.className='day'+(d.getMonth()!=view.getMonth()?' out':'')+(s==plus(0)?' today':'');c.setAttribute('role','gridcell');c.tabIndex=0;c.setAttribute('aria-label',long(s)+(s==plus(0)?', today':''));
+  var n=document.createElement('span');n.className='num';n.textContent=d.getDate()==1?d.toLocaleDateString('en-US',{month:'short'})+' 1':d.getDate();c.append(n);
+  events.filter(function(e){return e.date==s&&!hiddenCals[e.cal]}).sort(function(a,b){return a.start<b.start?-1:1}).forEach(function(e){var b=document.createElement('button');b.className='chip '+e.cal;b.textContent=t12(e.start).replace(':00','').replace(' AM','a').replace(' PM','p')+' '+e.title;b.onclick=function(v){v.stopPropagation();card(e)};c.append(b)});
+  c.onclick=function(){quick(s,null)};c.onkeydown=function(v){if(v.key=='Enter'&&v.target==c)quick(s,null)};g.append(c)})()}
+ var u=$('todos');u.innerHTML='';todos.forEach(function(t){var l=document.createElement('li'),a=document.createElement('label'),x=document.createElement('input');x.type='checkbox';x.checked=t.done;x.onchange=function(){t.done=x.checked};a.append(x,' '+t.text);l.append(a);u.append(l)})}
+function quick(s,e){$('card').hidden=true;$('quick').hidden=false;curDate=s;editing=e;$('qdate').textContent=long(s);$('qt').value=e?e.title:'';$('qs').value=e?e.start:'09:00';$('qe').value=e?e.end:'10:00';len=mins($('qe').value)-mins($('qs').value);
+ $('ql').value=e?e.location:'';$('qn').value=e?e.notes:'';$('qc').value=e?e.cal:'personal';$('more').hidden=!e;$('moreBtn').hidden=!!e;$('qerr').textContent='';$('qt').focus()}
+var len=60;$('qs').onchange=function(){$('qe').value=hm(Math.min(1425,mins($('qs').value)+len))};$('qe').onchange=function(){var l=mins($('qe').value)-mins($('qs').value);if(l>0)len=l};
+$('moreBtn').onclick=function(){$('more').hidden=false;$('moreBtn').hidden=true};$('qx').onclick=function(){$('quick').hidden=true};
+$('qsave').onclick=function(){var t=$('qt').value.trim();if(!t)return $('qerr').textContent='Please add a title.';if($('qe').value<=$('qs').value)return $('qerr').textContent='The end must be after the start.';
+ var v={title:t,date:curDate,start:$('qs').value,end:$('qe').value,location:$('ql').value.trim(),cal:$('qc').value,notes:$('qn').value.trim()};
+ if(editing)Object.assign(editing,v);else events.push(Object.assign({id:nextId++},v));$('quick').hidden=true;toast('Saved: '+t+', '+long(curDate)+', '+t12(v.start)+' to '+t12(v.end));draw()};
+$('qt').onkeydown=function(v){if(v.key=='Enter')$('qsave').click()};
+function card(e){shown=e;$('quick').hidden=true;$('card').hidden=false;$('ct').textContent=e.title;$('cb').innerHTML='';[long(e.date),t12(e.start)+' to '+t12(e.end),e.location,e.notes].filter(Boolean).forEach(function(x){var p=document.createElement('div');p.textContent=x;$('cb').append(p)})}
+$('cx').onclick=function(){$('card').hidden=true};$('cedit').onclick=function(){quick(shown.date,shown)};$('cdel').onclick=function(){events.splice(events.indexOf(shown),1);$('card').hidden=true;toast('Event deleted');draw()};
+$('prev').onclick=function(){view=new Date(view.getFullYear(),view.getMonth()-1,1);draw()};$('next').onclick=function(){view=new Date(view.getFullYear(),view.getMonth()+1,1);draw()};
+$('todayBtn').onclick=function(){var d=new Date();view=new Date(d.getFullYear(),d.getMonth(),1);draw()};
+$('todoAdd').onclick=function(){var v=$('todoIn').value.trim();if(!v)return;todos.push({text:v,done:false});$('todoIn').value='';draw()};$('todoIn').onkeydown=function(v){if(v.key=='Enter')$('todoAdd').click()};
+document.querySelectorAll('[data-cal]').forEach(function(x){x.onchange=function(){hiddenCals[x.dataset.cal]=!x.checked;draw()}});draw();
+</script></body></html>

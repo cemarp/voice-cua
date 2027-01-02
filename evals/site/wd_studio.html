@@ -1,0 +1,36 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Loft Nine rehearsal rooms</title><style>
+body{margin:0;font:16px/1.45 "Trebuchet MS",sans-serif;background:#1c1b22;color:#f3efe6}header{padding:22px 40px;border-bottom:4px solid #e4572e;font-size:26px}main{max-width:860px;margin:auto;padding:22px}
+.rooms{display:flex;gap:14px;border:0;padding:0;margin:0 0 20px}.rooms label{flex:1;background:#2b2a34;padding:14px;border-radius:10px;cursor:pointer}.rooms small{display:block;color:#b9b3c4}
+.line{display:flex;gap:30px;align-items:end;margin-bottom:20px}.line label{display:block}input[type=text],select{display:block;font:inherit;padding:8px;margin-top:5px}
+.lens button{font:inherit;padding:9px 16px;background:#2b2a34;color:#fff;border:1px solid #6b6776;cursor:pointer}.lens button[aria-pressed=true]{background:#f2c14e;color:#1c1b22}
+#book{font:bold 17px inherit;background:#e4572e;color:#fff;border:0;padding:13px 26px;border-radius:8px;cursor:pointer}#err{color:#ff9c86}#ok{color:#9be8a8}li{margin:6px 0}
+</style></head><body>
+<header>Loft Nine rehearsal rooms</header><main><h2>Book a room</h2>
+<fieldset class="rooms"><legend>Room</legend><label><input type="radio" name="room" value="Blue Room"> Blue Room<small>Drum kit, two amps</small></label><label><input type="radio" name="room" value="Cellar"> Cellar<small>Loud bands welcome</small></label><label><input type="radio" name="room" value="Attic"> Attic<small>Upright piano</small></label></fieldset>
+<div class="line"><label>Date (DD/MM/YYYY)<input type="text" id="date" placeholder="DD/MM/YYYY" autocomplete="off"></label><label>Start time<select id="start"><option value="">Choose</option></select></label></div>
+<p id="lenlabel">How long do you need?</p><div class="lens line" role="group" aria-labelledby="lenlabel" style="gap:8px"><button data-len="60">1 hr</button><button data-len="90">90 min</button><button data-len="120">2 hrs</button><button data-len="180">3 hrs</button><button data-len="240">4 hrs</button></div>
+<p id="sum"></p><p id="err" role="alert"></p><button id="book">Book room</button><p id="ok" role="status"></p><h2>Your bookings</h2><ul id="list"></ul></main>
+<script>
+var $=function(i){return document.getElementById(i)},pad=function(n){return (n<10?'0':'')+ +n};
+function key(y,m,d){var x=new Date(y,m-1,d);return x.getFullYear()==y&&x.getMonth()==m-1&&x.getDate()==d?y+'-'+pad(m)+'-'+pad(d):null}
+function inDays(n){var x=new Date();x=new Date(x.getFullYear(),x.getMonth(),x.getDate()+n);return key(x.getFullYear(),x.getMonth()+1,x.getDate())}
+function words(k,loc){var p=k.split('-');return new Date(p[0],p[1]-1,p[2]).toLocaleDateString(loc||'en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}
+function clock(t){var h=+t.slice(0,2);return (h%12||12)+t.slice(2)+(h<12?' AM':' PM')}
+function mins(t){return t.slice(0,2)*60+ +t.slice(3)}
+function hm(m){return pad(Math.floor(m/60))+':'+pad(m%60)}
+function state(d,s,e){window.whenState={date:d||null,start:s||null,end:e||null}}
+var last=null;
+
+var bookings=[{room:'Cellar',date:inDays(1),start:'10:00',end:'12:00'}],seedBookings=JSON.stringify(bookings),len=60;
+for(var i=540;i<=1320;i+=30)$('start').add(new Option(clock(hm(i)),hm(i)));
+function day(){var m=$('date').value.trim().match(/^(\d\d?)\/(\d\d?)\/(\d{4})$/);return m&&key(+m[3],+m[2],+m[1])}
+function room(){var r=document.querySelector('[name=room]:checked');return r&&r.value}
+function begin(){return $('start').value||null}function finish(){return begin()&&hm(mins(begin())+len)}
+var lens=document.querySelectorAll('[data-len]');
+function sync(){state(day(),begin(),finish());lens.forEach(function(b){b.setAttribute('aria-pressed',+b.dataset.len===len)});$('sum').textContent=day()&&begin()?words(day())+', '+clock(begin())+' to '+clock(finish()):''}
+lens.forEach(function(b){b.onclick=function(){len=+b.dataset.len;sync()}});$('date').oninput=$('start').onchange=sync;
+function draw(){$('list').innerHTML='';bookings.forEach(function(k){var l=document.createElement('li'),b=document.createElement('button');l.textContent=k.room+', '+words(k.date)+', '+clock(k.start)+' to '+clock(k.end)+' ';b.textContent='Cancel booking';b.onclick=function(){bookings.splice(bookings.indexOf(k),1);$('ok').textContent='Booking cancelled.';draw()};l.append(b);$('list').append(l)})}
+$('book').onclick=function(){var d=day(),s=begin(),e=finish(),r=room(),x=!r?'Pick a room.':!d?'Enter the date as DD/MM/YYYY, including the year.':d<inDays(0)?'That date has passed.':!s?'Choose a start time.':mins(s)+len>1380?'We close at 11 PM.':bookings.some(function(k){return k.room===r&&k.date===d&&k.start<e&&s<k.end})?'That room is taken then.':'';$('err').textContent=x;$('ok').textContent='';if(x)return;
+bookings.push({room:r,date:d,start:s,end:e});$('date').value=$('start').value='';document.querySelector('[name=room]:checked').checked=false;len=60;sync();state(d,s,e);draw();$('ok').textContent='Booked: '+r+' on '+words(d)+', '+clock(s)+' to '+clock(e)+'.'};
+sync();draw();
+</script></body></html>

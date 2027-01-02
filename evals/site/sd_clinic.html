@@ -1,0 +1,30 @@
+<!doctype html><html lang=en><meta charset=utf-8><title>Millbrook Health Centre</title><style>:root{--h:#e6f3f4}*{box-sizing:border-box}body{font:15px/1.45 system-ui;margin:0;color:#222}header{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;padding:12px 24px;border-bottom:1px solid #ddd;background:var(--h)}header strong{font-size:20px;margin-right:12px}main{display:flex;gap:28px;padding:18px 24px;max-width:1200px}main>section{flex:1;min-width:0}aside{width:250px;flex:none}aside li{margin:6px 0}h1{font-size:24px;margin:4px 0 12px}h2{font-size:18px;margin:16px 0 6px}.row{border-bottom:1px solid #e4e4e4;padding:10px 0}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}.card{border:1px solid #ddd;border-radius:6px;padding:12px}button,input,select{font:inherit;padding:5px 10px;margin:3px 4px 3px 0}button[role=switch][aria-checked=true]{background:#1a7f4b;color:#fff}small{color:#666}footer{padding:14px 24px;border-top:1px solid #ddd}footer a{margin-right:16px}#toast{padding:8px 24px;background:#e8f4ec}#toast:empty{display:none}</style>
+<div id=toast role=status></div><div id=app></div><script>
+const INIT={booked:[]};
+const C={lindqvist:['Lindqvist, Maren','Skin','Monday and Thursday'],abara:['Abara, Chidi','General practice','Every weekday'],novak:['Novak, Petra','Children','Tuesday and Friday'],hale:['Hale, Simon','General practice','Wednesday'],ferro:['Ferro, Lucia','Heart','Thursday']};
+const R={lab:['Phlebotomy and laboratory','Blood tests and samples','Room 214, second floor. Take a ticket at the desk. Open 7:30 to 11:00.'],xray:['Imaging','X-ray and ultrasound','Room 108, ground floor. Bring your referral letter.'],physio:['Physiotherapy','Back, joints and sports injuries','Room 120, ground floor. By appointment.'],vaccines:['Vaccinations','Flu and travel','Room 203, second floor. No appointment needed on Mondays.'],eyes:['Eye clinic','Sight tests and glasses','Room 117, ground floor.']};
+const on=(a,k)=>{if(a==='book'){S.booked.push(k);return 'Your visit is booked for the next free time.'}if(a==='favourite')return 'Added to your doctors.'};
+function page(){
+const c=P.get('c'),r=P.get('r'),v=P.get('v');
+const top=`<header><strong>Millbrook Health Centre</strong><nav>${L('','Home')} &nbsp; ${L('v=visits','My visits')} &nbsp; ${L('v=results','Test results')} &nbsp; ${L('v=repeat','Prescriptions')} &nbsp; ${L('v=messages','Messages (1)')} &nbsp; ${L('v=find','Find us')}</nav></header>`;
+const side=`<aside><h2>Notices</h2><ul><li>${L('v=flu','Winter flu jabs')}<li>${L('v=parking','Car park works')}<li>${L('v=holiday','Holiday opening times')}</ul><h2>Urgent help</h2><p>Out of hours, ring the night line.</p>${B('call','Call the night line')}</aside>`;
+let m;
+if(C[c]){const o=Object.keys(C),n=o[(o.indexOf(c)+1)%5];m=`<h1>Dr ${C[c][0].split(', ').reverse().join(' ')}</h1><p>${C[c][1]}. Sees patients ${C[c][2]}.</p><p>${B('book:'+c,'Book a visit')} ${B('times:'+c,'See free times')} ${B('favourite:'+c,'Add to my doctors')}</p><p>${L('c='+n,'Next doctor: '+C[n][0])}</p>`}
+else if(R[r]){const o=Object.keys(R),n=o[(o.indexOf(r)+1)%5];m=`<h1>${R[r][0]}</h1><p>${R[r][1]}</p><p>${R[r][2]}</p><p>${B('book:'+r,'Book a visit')} ${B('route:'+r,'Show on the floor plan')}</p><p>${L('v=results','See your test results')} &nbsp; ${L('r='+n,'Next: '+R[n][0])}</p>`}
+else if(v)m=`<h1>${{visits:'My visits',results:'Test results',repeat:'Prescriptions',messages:'Messages',find:'Find us',flu:'Winter flu jabs',parking:'Car park works',holiday:'Holiday opening times',privacy:'Privacy'}[v]}</h1><p>Nothing new here.</p><p>${L('','Back to the home page')}</p>`;
+else m=`<h1>Good morning, Ruth</h1><h2>Departments</h2><div class=grid>${Object.keys(R).map(x=>`<div class=card>${L('r='+x,R[x][0])}<br><small>${R[x][1]}</small></div>`).join('')}</div><h2>Our doctors</h2>${Object.keys(C).map(x=>`<div class=row>${L('c='+x,C[x][0]+' - '+C[x][1])} ${B('book:'+x,'Book',`aria-label="Book with ${C[x][0]}"`)}</div>`).join('')}`;
+return top+`<main><section>${m}</section>${side}</main><footer>${L('v=privacy','Privacy')}${L('v=find','Contact')}</footer>`}
+const FILE=location.pathname.split('/').pop(),P=new URLSearchParams(location.search),kind=performance.getEntriesByType('navigation')[0].type;
+const fresh=kind==='navigate'&&!document.referrer&&!location.search;
+const T=fresh?{log:[],s:{}}:JSON.parse(sessionStorage.sd||'{"log":[],"s":{}}');
+window.log=T.log;window.S=T.s[FILE]||=INIT;
+const keep=()=>{sessionStorage.sd=JSON.stringify(T)},act=x=>{log.push(x);keep()};
+if(!fresh)act('open:'+FILE+location.search);keep();
+addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
+const L=(q,t)=>`<a href="${FILE}${q?'?'+q:''}">${t}</a>`,B=(a,t,x='')=>`<button type=button data-a="${a}" ${x}>${t}</button>`;
+const draw=()=>{document.getElementById('app').innerHTML=page()};
+const toast=t=>{document.getElementById('toast').innerHTML=t};
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;act(b.dataset.a);const t=on(...b.dataset.a.split(':'));keep();draw();toast(t||'Done.')});
+document.addEventListener('input',e=>{const f=e.target;if(f.tagName==='SELECT')return;const k='type:'+f.name+'=';if(log.at(-1)?.startsWith(k))log.pop();act(k+f.value)});
+document.addEventListener('change',e=>{const f=e.target;if(f.tagName!=='SELECT')return;act(f.name+'='+f.value);S[f.name]=f.value;keep();draw()});
+draw();</script></html>

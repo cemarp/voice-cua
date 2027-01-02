@@ -1,0 +1,31 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Tinderbox makerspace</title><style>
+body{margin:0;font:15px Verdana,sans-serif;background:#eef3f1;color:#16302b;display:grid;grid-template-columns:230px 1fr;min-height:100vh}aside{background:#16302b;color:#dff5ec;padding:22px}aside li{margin:10px 0;font-size:13px}main{padding:22px 30px}h1{font-size:20px}h2{font-size:15px;margin:20px 0 8px}
+#days{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;max-width:760px}#days button{padding:8px 2px;background:#fff;border:1px solid #9db8b0;font:12px Verdana;cursor:pointer}.on{background:#0d8f6f!important;color:#fff!important}
+#lens button{background:#fff;border:1px solid #9db8b0;border-radius:20px;padding:8px 15px;margin-right:6px;font:inherit;cursor:pointer}select{font:inherit;padding:7px}#reserve{margin-top:16px;padding:12px 24px;font:bold 15px Verdana;background:#f08a24;border:0;cursor:pointer}#err{color:#b3261e}#ok{color:#0a6b3c;font-weight:bold}
+</style></head><body>
+<aside><h1>Tinderbox makerspace</h1><h2>My reservations</h2><ul id="list"></ul></aside><main><h1>Reserve a machine</h1><label>Machine <select id="machine"><option value="">Select a machine</option><option>Laser cutter</option><option>3D printer</option><option>Sewing machine</option><option>Band saw</option></select></label>
+<h2>Day</h2><div id="days"></div><h2><label for="from">Starts at</label></h2><select id="from"><option value="">--:--</option></select><h2>Duration</h2><div id="lens"><button data-n="30">½ h</button><button data-n="45">¾ h</button><button data-n="60">1 h</button><button data-n="90">1½ h</button><button data-n="120">2 h</button><button data-n="150">2½ h</button></div>
+<p id="sum"></p><p id="err" role="alert"></p><button id="reserve">Reserve machine</button><p id="ok" role="status"></p></main>
+<script>
+var $=function(i){return document.getElementById(i)},pad=function(n){return (n<10?'0':'')+ +n};
+function key(y,m,d){var x=new Date(y,m-1,d);return x.getFullYear()==y&&x.getMonth()==m-1&&x.getDate()==d?y+'-'+pad(m)+'-'+pad(d):null}
+function inDays(n){var x=new Date();x=new Date(x.getFullYear(),x.getMonth(),x.getDate()+n);return key(x.getFullYear(),x.getMonth()+1,x.getDate())}
+function words(k,loc){var p=k.split('-');return new Date(p[0],p[1]-1,p[2]).toLocaleDateString(loc||'en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}
+function clock(t){var h=+t.slice(0,2);return (h%12||12)+t.slice(2)+(h<12?' AM':' PM')}
+function mins(t){return t.slice(0,2)*60+ +t.slice(3)}
+function hm(m){return pad(Math.floor(m/60))+':'+pad(m%60)}
+function state(d,s,e){window.whenState={date:d||null,start:s||null,end:e||null}}
+var last=null;
+
+var slots=[{machine:'Laser cutter',date:inDays(2),start:'13:00',end:'14:00'}],seedSlots=JSON.stringify(slots),day=null,n=60;
+for(var i=480;i<=1230;i+=15)$('from').add(new Option(hm(i),hm(i)));
+for(i=0;i<21;i++)(function(k){var b=document.createElement('button'),p=k.split('-');b.textContent=new Date(p[0],p[1]-1,p[2]).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'});b.dataset.day=k;b.onclick=function(){day=k;sync()};$('days').append(b)})(inDays(i));
+function s(){return $('from').value||null}function e(){return s()&&hm(mins(s())+n)}
+function long(m){return m<60?m+' minutes':Math.floor(m/60)+(m<120?' hour':' hours')+(m%60?' '+m%60+' minutes':'')}
+function sync(){state(day,s(),e());document.querySelectorAll('#days button').forEach(function(b){b.className=b.dataset.day===day?'on':''});document.querySelectorAll('#lens button').forEach(function(b){b.className=+b.dataset.n===n?'on':''});$('sum').textContent='Your choice: '+(day?words(day):'no day yet')+', '+(s()?s()+' to '+e():'no start time yet')+', '+long(n)+'.'}
+document.querySelectorAll('#lens button').forEach(function(b){b.onclick=function(){n=+b.dataset.n;sync()}});$('from').onchange=sync;
+function draw(){$('list').innerHTML='';slots.forEach(function(k){var l=document.createElement('li'),b=document.createElement('button');l.textContent=k.machine+', '+words(k.date)+', '+k.start+' to '+k.end+' ';b.textContent='Release';b.onclick=function(){slots.splice(slots.indexOf(k),1);$('ok').textContent='Released.';draw()};l.append(b);$('list').append(l)})}
+$('reserve').onclick=function(){var m=$('machine').value,a=s(),z=e(),d=day,x=!m?'Select a machine.':!d?'Pick a day.':!a?'Pick a start time.':mins(a)+n>1260?'The space closes at 21:00.':slots.some(function(k){return k.machine===m&&k.date===d&&k.start<z&&a<k.end})?'Someone has that machine then.':'';$('err').textContent=x;$('ok').textContent='';if(x)return;
+slots.push({machine:m,date:d,start:a,end:z});day=null;n=60;$('machine').value=$('from').value='';sync();state(d,a,z);draw();$('ok').textContent='Reserved: '+m+', '+words(d)+', '+a+' to '+z+'.'};
+sync();draw();
+</script></body></html>

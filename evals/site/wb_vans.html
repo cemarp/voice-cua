@@ -1,0 +1,19 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Cobbleway Van Hire</title><style>
+body{margin:0;font:15px Arial,sans-serif;background:#fff;color:#222}header{background:#ffd23f;padding:16px 28px}h1{margin:0;font-size:22px}main{padding:18px 28px;display:grid;grid-template-columns:1fr 290px;gap:26px;max-width:1040px}.vs{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.v{border:2px solid #ddd;border-radius:8px;padding:12px;display:block}.v:has(input:checked){border-color:#d97706;background:#fff8e6}.leg{display:grid;grid-template-columns:110px 170px 120px;gap:10px;align-items:center;margin:12px 0}input[type=date],select,button{font:inherit;padding:7px}aside{background:#f6f6f6;border-radius:8px;padding:16px;align-self:start}.go{background:#111;color:#fff;border:0;border-radius:6px;padding:12px 18px;width:100%;cursor:pointer}#er{color:#b00}</style></head><body>
+<header><h1>Cobbleway Van Hire</h1><span id="now"></span></header><main><section><h2>Which van?</h2><div class="vs"><label class="v"><input type="radio" name="v" value="Small van" checked> <b>Small van</b><br>£48 a day<br>2 m load</label><label class="v"><input type="radio" name="v" value="Long van"> <b>Long van</b><br>£66 a day<br>3.4 m load</label><label class="v"><input type="radio" name="v" value="Box van"> <b>Box van</b><br>£89 a day<br>Tail lift</label></div>
+<h2>When?</h2><div class="leg"><b>Collect</b><input type="date" id="cd" aria-label="Collection date"><select id="ct" aria-label="Collection time"></select></div><div class="leg"><b>Bring back</b><input type="date" id="rd" aria-label="Return date"><select id="rt" aria-label="Return time"></select></div>
+<p><label><input type="checkbox" id="bl"> Add moving blankets (£9)</label></p></section>
+<aside><h2 style="margin-top:0">Your hire</h2><p id="sum"></p><p>Pay at the desk when you collect.</p><p id="er" role="alert"></p><button class="go" id="rs">Reserve this van</button><p id="msg" role="status"></p><ul id="ls"></ul></aside></main>
+<script>
+var $=function(i){return document.getElementById(i)},p2=function(n){return String(n).padStart(2,'0')};
+function iso(d){return d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate())}function plus(n){var d=new Date();return iso(new Date(d.getFullYear(),d.getMonth(),d.getDate()+n))}
+function long(s){var a=s.split('-');return s?new Date(+a[0],a[1]-1,+a[2]).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'long',year:'numeric'}):'no date'}
+var hires=[],seedHires=JSON.stringify(hires);for(var m=420;m<=1170;m+=30){var x=p2(Math.floor(m/60))+':'+p2(m%60);$('ct').add(new Option(x,x));$('rt').add(new Option(x,x))}
+$('cd').value=plus(0);$('rd').value=plus(1);$('ct').value=$('rt').value='09:00';
+function cur(){return {van:document.querySelector('[name=v]:checked').value,from:$('cd').value,fromTime:$('ct').value,to:$('rd').value,toTime:$('rt').value,blankets:$('bl').checked}}
+function line(h){return h.van+', '+long(h.from)+' '+h.fromTime+' to '+long(h.to)+' '+h.toTime+(h.blankets?', with blankets':'')}
+function draw(){$('now').textContent='Open every day 07:00 – 19:30 · Today is '+long(plus(0));$('sum').textContent=line(cur());$('ls').innerHTML='';hires.forEach(function(h){var l=document.createElement('li');l.textContent=line(h);$('ls').append(l)})}
+document.querySelector('section').addEventListener('input',draw);document.querySelector('section').addEventListener('change',draw);
+$('rs').onclick=function(){var h=cur(),e=!h.from||!h.to?'Pick both dates.':h.from<plus(0)?'The collection date is in the past.':h.to+h.toTime<=h.from+h.fromTime?'The van has to come back after you collect it.':'';$('er').textContent=e;$('msg').textContent='';if(e)return;hires.push(h);draw();$('msg').textContent='Reserved. See you on '+long(h.from)+'.'};
+draw();
+</script></body></html>

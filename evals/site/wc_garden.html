@@ -1,0 +1,31 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Plot 31 garden planner</title><style>
+body{margin:0;font:16px Optima,Candara,sans-serif;background:#3d4a2a;padding:26px}#paper{background:#fffdf0;max-width:900px;margin:auto;padding:26px 34px;color:#33381f}h1{margin:0;font-size:28px}table{width:100%;border-collapse:collapse;margin:16px 0 26px}td,th{text-align:left;padding:9px;border-bottom:1px dashed #a9ad8a}#bar{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:12px;align-items:end;background:#eef0d6;padding:16px}#bar label{display:block;font-size:14px;margin-bottom:4px}#bar input{font:inherit;width:100%;box-sizing:border-box;padding:7px}button{font:inherit;padding:7px 14px}#ad{background:#5b7a1f;color:#fff;border:0}#no{color:#a3260b}#yes{color:#33660f}</style></head><body><div id="paper">
+<h1>Plot 31 garden planner</h1><div id="today"></div><h2>New job</h2><div id="bar"><div><label for="job">What</label><input id="job" autocomplete="off"></div><div><label for="dt">Date, with the year</label><input id="dt" autocomplete="off" placeholder="e.g. 14 Aug 2025"></div><div><label for="tm">Time (optional)</label><input id="tm" autocomplete="off" placeholder="e.g. 2:05 pm"></div><button id="ad">Add job</button></div>
+<p id="hint"></p><p id="no" role="alert"></p><p id="yes" role="status"></p><h2>Jobs</h2><table><thead><tr><th>Date</th><th>Time</th><th>What</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
+<script>
+var $=function(i){return document.getElementById(i)},pad=function(n){return (n<10?'0':'')+ +n};
+function key(y,m,d){var x=new Date(y,m-1,d);return x.getFullYear()==y&&x.getMonth()==m-1&&x.getDate()==d?y+'-'+pad(m)+'-'+pad(d):null}
+function inDays(n){var x=new Date();x=new Date(x.getFullYear(),x.getMonth(),x.getDate()+n);return key(x.getFullYear(),x.getMonth()+1,x.getDate())}
+function words(k){var p=k.split('-');return new Date(p[0],p[1]-1,p[2]).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}
+function clock(t){var h=+t.slice(0,2);return (h%12||12)+t.slice(2)+(h<12?' am':' pm')}
+function later(t,n){var m=t.slice(0,2)*60+ +t.slice(3)+n;return pad(Math.floor(m/60))+':'+pad(m%60)}
+function opt(s,label,val){$(s).add(new Option(label,val))}
+var MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
+var last=null;
+function state(d,s,e){window.whenState={date:d||null,start:s||null,end:e||null}}
+
+function readDate(s){s=s.trim().toLowerCase().replace(/^(mon|tues?|wed(nes)?|thu(rs)?|fri|sat(ur)?|sun)(day)?,?\s+/,'');var m;
+ if(m=s.match(/^(\d{4})-(\d\d?)-(\d\d?)$/))return key(+m[1],+m[2],+m[3]);
+ if(m=s.match(/^(\d\d?)[\/.\- ](\d\d?)[\/.\- ](\d{4})$/))return key(+m[3],+m[2],+m[1]);
+ var d,n,y;if(m=s.match(/^(\d\d?)(?:st|nd|rd|th)?(?: of)? ([a-z]{3,})\.?,? (\d{4})$/)){d=m[1];n=m[2];y=m[3]}else if(m=s.match(/^([a-z]{3,})\.? (\d\d?)(?:st|nd|rd|th)?,? (\d{4})$/)){d=m[2];n=m[1];y=m[3]}else return null;
+ for(var i=0;i<12;i++)if(MONTHS[i].toLowerCase().indexOf(n)==0)return key(+y,i+1,+d);return null}
+
+var jobs=[{what:'Prune the apple tree',date:inDays(3),time:null},{what:'Water butt fitting',date:inDays(7),time:'13:30'}],seedJobs=JSON.stringify(jobs);
+function readTime(s){s=s.trim().toLowerCase().replace(/\./g,function(a,i,w){return /\d/.test(w[i+1]||'')?':':''}).replace(/\s/g,'');if(s==='noon')return '12:00';var m=s.match(/^(\d\d?)(?::(\d\d))?(am|pm)?$/);if(!m||!m[2]&&!m[3])return null;var h=+m[1],n=+(m[2]||0);if(m[3]){if(h<1||h>12)return null;h=h%12+(m[3]==='pm'?12:0)}return h<24&&n<60?pad(h)+':'+pad(n):null}
+function sync(){var d=readDate($('dt').value),t=readTime($('tm').value);state(d,t);$('hint').textContent=d?'This is '+words(d)+(t?' at '+clock(t):'')+'.':''}
+function draw(){$('rows').innerHTML='';jobs.slice().sort(function(a,b){return a.date+(a.time||'')<b.date+(b.time||'')?-1:1}).forEach(function(j){var r=$('rows').insertRow(),b=document.createElement('button');[words(j.date),j.time?clock(j.time):'any time',j.what].forEach(function(x){r.insertCell().textContent=x});b.textContent='Cross off';b.setAttribute('aria-label','Cross off '+j.what);b.onclick=function(){jobs.splice(jobs.indexOf(j),1);if(j===last)sync();$('yes').textContent='Crossed off.';draw()};r.insertCell().append(b)})}
+$('dt').oninput=$('tm').oninput=sync;
+$('ad').onclick=function(){var d=readDate($('dt').value),t=readTime($('tm').value),e=!$('job').value.trim()?'Say what the job is.':!d?'Write the date with day, month and year, for example 14 Aug 2025.':$('tm').value.trim()&&!t?'Write the time like 2:05 pm or 14:05, or leave it empty.':'';$('no').textContent=e;$('yes').textContent='';if(e)return;
+ last={what:$('job').value.trim(),date:d,time:t};jobs.push(last);$('job').value=$('dt').value=$('tm').value=$('hint').textContent='';state(d,t);draw();$('yes').textContent='Added: '+last.what+', '+words(d)+(t?' at '+clock(t):', any time')+'.'};
+$('today').textContent='Today is '+words(inDays(0));sync();draw();
+</script></body></html>

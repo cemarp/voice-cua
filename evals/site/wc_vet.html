@@ -1,0 +1,38 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Fernhollow Vets | Book a visit</title><style>
+body{margin:0;font:16px Verdana,sans-serif;background:#e9f3ec;color:#1c3324}header{text-align:center;padding:22px 10px 8px}h1{margin:0;font-size:25px;color:#22633c}#box{max-width:680px;margin:10px auto;background:#fff;border:1px solid #b9d5c2;padding:22px 28px}.q{margin:0 0 18px}.q>label,.q>b{display:block;margin-bottom:6px;font-weight:bold;font-size:14px}select,input,button{font:inherit;font-size:15px;padding:7px 9px}#times button{margin:3px;width:104px;background:#eef8f1;border:1px solid #6aa981}#times button[aria-pressed=true]{background:#22633c;color:#fff}#times button:disabled{opacity:.4}#go{background:#22633c;color:#fff;border:0;padding:12px 26px}#bad{color:#a3161c}#good{background:#dff3e5;padding:10px}#good:empty{display:none}[hidden]{display:none!important}</style></head><body>
+<header><h1>Fernhollow Vets</h1><div id="today"></div></header><div id="box"><p id="good" role="status"></p><h2>Book a visit</h2>
+<div class="q"><label for="pet">Your pet</label><select id="pet"><option value="">Select a pet</option><option value="Biscuit">Biscuit (cat)</option><option value="Pickle">Pickle (dog)</option><option value="Clover">Clover (rabbit)</option></select></div>
+<div class="q"><label for="why">Reason for the visit</label><select id="why"><option value="">Select a reason</option><option>General check-up</option><option>Booster jab</option><option>Teeth</option><option>Claw clipping</option><option>Something else</option></select></div>
+<div class="q"><label for="when">Date of visit (DD/MM/YYYY)</label><input id="when" autocomplete="off" placeholder="DD/MM/YYYY"> <button id="look">Show times</button></div>
+<div class="q" id="slots" hidden><b id="cap"></b><div id="times"></div></div>
+<p id="bad" role="alert"></p><button id="go">Book visit</button>
+<h2>Visits you have booked</h2><ul id="mine"></ul></div>
+<script>
+var $=function(i){return document.getElementById(i)},pad=function(n){return (n<10?'0':'')+ +n};
+function key(y,m,d){var x=new Date(y,m-1,d);return x.getFullYear()==y&&x.getMonth()==m-1&&x.getDate()==d?y+'-'+pad(m)+'-'+pad(d):null}
+function inDays(n){var x=new Date();x=new Date(x.getFullYear(),x.getMonth(),x.getDate()+n);return key(x.getFullYear(),x.getMonth()+1,x.getDate())}
+function words(k){var p=k.split('-');return new Date(p[0],p[1]-1,p[2]).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}
+function clock(t){var h=+t.slice(0,2);return (h%12||12)+t.slice(2)+(h<12?' am':' pm')}
+function later(t,n){var m=t.slice(0,2)*60+ +t.slice(3)+n;return pad(Math.floor(m/60))+':'+pad(m%60)}
+function opt(s,label,val){$(s).add(new Option(label,val))}
+var MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
+var last=null;
+function state(d,s,e){window.whenState={date:d||null,start:s||null,end:e||null}}
+
+function readDate(s){s=s.trim().toLowerCase().replace(/^(mon|tues?|wed(nes)?|thu(rs)?|fri|sat(ur)?|sun)(day)?,?\s+/,'');var m;
+ if(m=s.match(/^(\d{4})-(\d\d?)-(\d\d?)$/))return key(+m[1],+m[2],+m[3]);
+ if(m=s.match(/^(\d\d?)[\/.\- ](\d\d?)[\/.\- ](\d{4})$/))return key(+m[3],+m[2],+m[1]);
+ var d,n,y;if(m=s.match(/^(\d\d?)(?:st|nd|rd|th)?(?: of)? ([a-z]{3,})\.?,? (\d{4})$/)){d=m[1];n=m[2];y=m[3]}else if(m=s.match(/^([a-z]{3,})\.? (\d\d?)(?:st|nd|rd|th)?,? (\d{4})$/)){d=m[2];n=m[1];y=m[3]}else return null;
+ for(var i=0;i<12;i++)if(MONTHS[i].toLowerCase().indexOf(n)==0)return key(+y,i+1,+d);return null}
+
+var visits=[{pet:'Biscuit',why:'General check-up',date:inDays(9),start:'10:00'}],seedVisits=JSON.stringify(visits),shown=null,pick=null;
+function sync(){state(readDate($('when').value),pick)}
+function draw(){$('mine').innerHTML='';visits.forEach(function(v){var l=document.createElement('li'),b=document.createElement('button');l.textContent=v.pet+' – '+v.why+' – '+words(v.date)+' at '+clock(v.start)+' ';b.textContent='Cancel visit';b.setAttribute('aria-label','Cancel visit for '+v.pet+' on '+words(v.date));b.onclick=function(){visits.splice(visits.indexOf(v),1);if(v===last)sync();$('good').textContent='Visit cancelled.';draw()};l.append(b);$('mine').append(l)})}
+function slots(){var c=$('times');c.innerHTML='';$('slots').hidden=!shown;if(!shown)return;$('cap').textContent='Times on '+words(shown);for(var t='08:30';t<'18:30';t=later(t,15))(function(t){var b=document.createElement('button');b.textContent=clock(t);b.setAttribute('aria-pressed',pick===t);b.disabled=['09:15','10:45','14:00','17:30'].indexOf(t)>=0||visits.some(function(v){return v.date===shown&&v.start===t});b.onclick=function(){pick=t;$('bad').textContent='';sync();slots()};c.append(b)})(t)}
+$('when').oninput=function(){shown=pick=null;slots();sync()};
+function look(){var d=readDate($('when').value);$('good').textContent='';$('bad').textContent=!d?'Enter the date as day/month/year, for example 25/08/'+new Date().getFullYear()+'.':d<inDays(0)?'That date has already passed.':'';shown=d&&d>=inDays(0)?d:null;pick=null;sync();slots()}
+$('look').onclick=look;$('when').onkeydown=function(e){if(e.key==='Enter')look()};
+$('go').onclick=function(){var e=!$('pet').value?'Select a pet.':!$('why').value?'Select a reason.':!shown?'Enter a date and press Show times.':!pick?'Pick one of the times.':'';$('bad').textContent=e;$('good').textContent='';if(e)return;
+ last={pet:$('pet').value,why:$('why').value,date:shown,start:pick};visits.push(last);state(shown,pick);$('good').textContent='Booked: '+last.pet+', '+last.why+', '+words(shown)+' at '+clock(pick)+'.';$('pet').value=$('why').value=$('when').value='';shown=pick=null;slots();draw();scrollTo(0,0)};
+$('today').textContent='Today: '+words(inDays(0));sync();draw();
+</script></body></html>

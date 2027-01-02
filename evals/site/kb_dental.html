@@ -1,0 +1,39 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Elm Street Dental – patient page</title><style>
+body{margin:0;font:15px "Helvetica Neue",Arial;background:#eef5f6;color:#123}[hidden]{display:none!important}header{background:#0b6a75;color:#fff;padding:14px 24px;display:flex;justify-content:space-between}
+.cols{display:grid;grid-template-columns:1fr 320px;gap:20px;max-width:1040px;margin:20px auto;padding:0 16px}.box{background:#fff;border-radius:10px;padding:16px 20px;margin-bottom:18px}h2{font-size:18px;margin:4px 0 12px}h3{font-size:14px;margin:16px 0 8px;color:#456}
+button{font:inherit;cursor:pointer;border:1px solid #9bc;background:#fff;border-radius:8px;padding:9px 13px;margin:0 6px 6px 0}button[aria-pressed=true]{background:#0b6a75;color:#fff}.pri{background:#0b6a75;color:#fff}.visit{border-top:1px solid #dee;padding:10px 0}label{display:block;margin:7px 0}</style></head><body>
+<header><strong>Elm Street Dental</strong><span id="today"></span></header><div class="cols"><div>
+<div class="box"><h2>Your upcoming visits</h2><p id="msg" role="status"></p><div id="visits"></div></div>
+<div class="box"><h2 id="bh">Book a visit</h2><div id="pick"><h3>What do you need?</h3><div id="svc"></div><h3>Who would you like to see?</h3><div id="doc"></div></div>
+<div id="when" hidden><h3>Pick a day</h3><button id="earlier">Earlier days</button><button id="later">Later days</button><div id="days"></div><div id="slotbox" hidden><h3 id="sh"></h3><div id="slots"></div></div></div>
+<div id="sum" hidden><h3>Your choice</h3><p id="st"></p><button class="pri" id="ok"></button></div><button id="stop" hidden>Never mind</button></div></div>
+<div><div class="box"><h2>Appointment reminders</h2><p>We remind you two days before each visit.</p><label><input type="radio" name="rem" value="email"> Email (r.castell@example.com)</label><label><input type="radio" name="rem" value="text"> Text message (555-0148)</label><label><input type="radio" name="rem" value="call"> Phone call</label><label><input type="checkbox" id="news"> Also send me the newsletter</label><button id="psave">Update</button><p id="pmsg" role="status"></p></div>
+<div class="box"><h2>Opening hours</h2>Monday to Friday, 8:30 AM to 5:30 PM<br>Closed on weekends</div></div></div>
+<script>
+var $=function(i){return document.getElementById(i)};
+function iso(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+function plusD(n){var d=new Date();return new Date(d.getFullYear(),d.getMonth(),d.getDate()+n)}
+function dt(s){var a=s.split('-');return new Date(+a[0],a[1]-1,+a[2])}
+function long(s){return dt(s).toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'})}
+function t12(t){var h=+t.slice(0,2);return (h%12||12)+':'+t.slice(3)+(h<12?' AM':' PM')}
+var open=[];for(var i=1;open.length<20;i++){var d=plusD(i);if(d.getDay()%6)open.push(iso(d))}
+var tue=5;while(plusD(tue).getDay()!=2)tue++;
+var visits=[{id:1,service:'Checkup',doctor:'Dr. Lindqvist',date:iso(plusD(tue)),time:'10:40'},{id:2,service:'Whitening consult',doctor:'Dr. Nair',date:open[17],time:'13:00'}];
+var prefs={reminder:'email',newsletter:false};var seedVisits=JSON.stringify(visits),nextId=101;
+var services=['Checkup','Cleaning','Filling','Whitening consult'],doctors=['Dr. Lindqvist','Dr. Nair'];
+var table={'Dr. Nair':[['09:00','10:20','14:20','15:40'],['08:40','11:00','13:40','16:20','17:00'],['09:40','12:00','16:40'],['10:20','15:00'],['08:40','14:20','16:20']],'Dr. Lindqvist':[['08:40','10:40','13:20','16:20'],['10:00','10:40','11:20','15:20'],['09:20','10:40','14:00']]};
+function slotsOf(doc,day){var l=table[doc],i=open.indexOf(day);return l[i%l.length].filter(function(t){return !visits.some(function(v){return v.doctor==doc&&v.date==day&&v.time==t})})}
+var c={service:null,doctor:null,day:null,time:null,page:0,moving:null};
+function reset(){c={service:null,doctor:null,day:null,time:null,page:0,moving:null}}
+function btns(box,list,cur,txt,fn){box.innerHTML='';list.forEach(function(x){var b=document.createElement('button');b.textContent=txt(x);b.setAttribute('aria-pressed',x==cur);b.onclick=function(){fn(x);draw()};box.append(b)})}
+function draw(){$('today').textContent='Today: '+dt(iso(new Date())).toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',year:'numeric'});
+ var v=$('visits');v.innerHTML='';visits.slice().sort(function(a,b){return a.date+a.time<b.date+b.time?-1:1}).forEach(function(x){var e=document.createElement('div');e.className='visit';var p=document.createElement('p');p.style.margin='0 0 8px';p.textContent=x.service+' with '+x.doctor+', '+long(x.date)+' at '+t12(x.time);var r=document.createElement('button');r.textContent='Reschedule';r.setAttribute('aria-label','Reschedule '+x.service);r.onclick=function(){reset();c.moving=x;c.service=x.service;c.doctor=x.doctor;$('msg').textContent='';draw();$('bh').scrollIntoView()};var k=document.createElement('button');k.textContent='Cancel visit';k.setAttribute('aria-label','Cancel '+x.service);k.onclick=function(){visits.splice(visits.indexOf(x),1);reset();$('msg').textContent='Your '+x.service.toLowerCase()+' was cancelled.';draw()};e.append(p,r,k);v.append(e)});
+ $('bh').textContent=c.moving?'Move your '+c.moving.service.toLowerCase()+' with '+c.moving.doctor:'Book a visit';$('pick').hidden=!!c.moving;$('stop').hidden=!(c.moving||c.service||c.doctor);
+ btns($('svc'),services,c.service,String,function(x){c.service=x});btns($('doc'),doctors,c.doctor,String,function(x){c.doctor=x;c.day=c.time=null;c.page=0});
+ $('when').hidden=!(c.service&&c.doctor);if(c.doctor){$('earlier').disabled=c.page==0;$('later').disabled=c.page==3;btns($('days'),open.slice(c.page*5,c.page*5+5),c.day,function(x){return dt(x).toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'})},function(x){c.day=x;c.time=null})}
+ $('slotbox').hidden=!c.day;if(c.day){$('sh').textContent='Open times on '+long(c.day);btns($('slots'),slotsOf(c.doctor,c.day),c.time,t12,function(x){c.time=x})}
+ $('sum').hidden=!(c.service&&c.time);if(c.time){$('st').textContent=c.service+' with '+c.doctor+', '+long(c.day)+' at '+t12(c.time);$('ok').textContent=c.moving?'Move visit':'Confirm visit'}}
+$('earlier').onclick=function(){c.page--;draw()};$('later').onclick=function(){c.page++;draw()};$('stop').onclick=function(){reset();draw()};
+$('ok').onclick=function(){if(c.moving){c.moving.date=c.day;c.moving.time=c.time;$('msg').textContent='Your visit was moved to '+long(c.day)+' at '+t12(c.time)+'.'}else{visits.push({id:nextId++,service:c.service,doctor:c.doctor,date:c.day,time:c.time});$('msg').textContent='Booked: '+$('st').textContent+'.'}reset();draw();scrollTo(0,0)};
+document.querySelector('[name=rem][value='+prefs.reminder+']').checked=true;$('psave').onclick=function(){prefs={reminder:document.querySelector('[name=rem]:checked').value,newsletter:$('news').checked};$('pmsg').textContent='Your preferences were updated.'};draw();
+</script></body></html>

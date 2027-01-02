@@ -1,0 +1,25 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Inkwell diary</title><style>
+body{margin:0;font:15px "Avenir Next",Helvetica,sans-serif;background:#eef1f6;color:#1d2433}[hidden]{display:none!important}main{display:grid;grid-template-columns:1fr 360px;gap:22px;padding:20px 26px;max-width:1080px}header{padding:18px 26px 0;display:flex;gap:18px;align-items:baseline}h1{margin:0;font-size:24px}
+button{font:inherit;padding:7px 14px;border:1px solid #9aa6bd;border-radius:7px;background:#fff;cursor:pointer}.pri{background:#3949ab;color:#fff;border-color:#3949ab}.dayh{font-weight:600;margin:16px 0 5px;color:#55607a}.it{display:block;width:100%;text-align:left;margin:4px 0;border-left:5px solid #3949ab}
+#pan{background:#fff;border-radius:10px;padding:16px 18px;align-self:start}#pan label{display:block;margin:10px 0 3px}input,textarea{font:inherit;padding:6px;box-sizing:border-box}#ti,#pl,#no{width:100%}.two{display:flex;gap:14px}#er{color:#b00020}</style></head><body>
+<header><h1>Inkwell</h1><span id="now"></span><button class="pri" id="new">New entry</button><span id="msg" role="status"></span></header>
+<main><section id="ag" aria-label="Coming up"></section><aside id="pan" hidden><h2 id="hd" style="margin:0;font-size:18px">New entry</h2>
+<label for="ti">Title</label><input id="ti" autocomplete="off"><label for="pl">Place</label><input id="pl" autocomplete="off"><label for="da">Date</label><input type="date" id="da">
+<label><input type="checkbox" id="al"> All day</label><div class="two" id="tm"><div><label for="st">From</label><input type="time" id="st"></div><div><label for="en">To</label><input type="time" id="en"></div></div>
+<label for="no">Note</label><textarea id="no" rows="2"></textarea><p id="er" role="alert"></p><button class="pri" id="sv">Save entry</button> <button id="ca">Cancel</button> <button id="de" hidden>Delete</button></aside></main>
+<script>
+var $=function(i){return document.getElementById(i)};
+function iso(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+function plus(n){var d=new Date();return iso(new Date(d.getFullYear(),d.getMonth(),d.getDate()+n))}
+function long(s){var a=s.split('-');return new Date(+a[0],a[1]-1,+a[2]).toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',year:'numeric'})}
+function t12(s){var h=+s.slice(0,2);return (h%12||12)+s.slice(2)+(h<12?' am':' pm')}
+var entries=[{id:1,title:'Boiler inspection',place:'Home',date:plus(2),allDay:false,start:'11:00',end:'11:30',note:''},{id:2,title:'Haircut',place:'Snip & Co',date:plus(4),allDay:false,start:'15:00',end:'15:40',note:''},{id:3,title:'Book club',place:'Corner café',date:plus(4),allDay:false,start:'19:00',end:'20:30',note:'Bring the novel'},{id:4,title:'Recycling collection',place:'',date:plus(6),allDay:true,start:'',end:'',note:''}];
+var seedEntries=JSON.stringify(entries),nextId=50,cur=null;
+function open(e){cur=e;$('hd').textContent=e?'Edit entry':'New entry';$('ti').value=e?e.title:'';$('pl').value=e?e.place:'';$('da').value=e?e.date:plus(0);$('al').checked=!!e&&e.allDay;$('st').value=e&&e.start||'09:00';$('en').value=e&&e.end||'10:00';$('no').value=e?e.note:'';$('er').textContent=$('msg').textContent='';$('de').hidden=!e;$('tm').hidden=$('al').checked;$('pan').hidden=false}
+function draw(){$('now').textContent='Today is '+long(plus(0));var a=$('ag'),last='';a.innerHTML='';entries.slice().sort(function(x,y){return (x.date+x.start).localeCompare(y.date+y.start)}).forEach(function(e){if(e.date!=last){var h=document.createElement('div');h.className='dayh';h.textContent=long(e.date);a.append(h);last=e.date}var b=document.createElement('button');b.className='it';b.textContent=(e.allDay?'All day':t12(e.start)+' – '+t12(e.end))+' · '+e.title+(e.place?' · '+e.place:'');b.onclick=function(){open(e)};a.append(b)})}
+$('new').onclick=function(){open(null)};$('al').onchange=function(){$('tm').hidden=$('al').checked};$('ca').onclick=function(){$('pan').hidden=true};
+$('de').onclick=function(){entries.splice(entries.indexOf(cur),1);$('pan').hidden=true;$('msg').textContent='Entry deleted.';draw()};
+$('sv').onclick=function(){var al=$('al').checked,s=$('st').value,n=$('en').value,e='';if(!$('ti').value.trim())e='Give the entry a title.';else if(!$('da').value)e='Pick a date.';else if(!al&&(!s||!n))e='Fill in both times, or tick All day.';else if(!al&&n<=s)e='The end has to be later than the start.';$('er').textContent=e;if(e)return;
+ var o={id:cur?cur.id:nextId++,title:$('ti').value.trim(),place:$('pl').value.trim(),date:$('da').value,allDay:al,start:al?'':s,end:al?'':n,note:$('no').value.trim()};if(cur)entries[entries.indexOf(cur)]=o;else entries.push(o);$('pan').hidden=true;draw();$('msg').textContent='Saved: '+o.title+', '+long(o.date)+(al?', all day':', '+t12(s)+' – '+t12(n))};
+draw();
+</script></body></html>
